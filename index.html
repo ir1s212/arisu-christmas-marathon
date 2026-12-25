@@ -23,14 +23,16 @@
   </div>
   <div class="stamina-row">
     <span>耐力</span>
-    <div class="stamina-bar"><div id="stamina-fill"></div></div>
-    <span id="buffs"></span>
+    <div class="stamina-bar" id="stamina-bar" role="progressbar" aria-label="耐力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="stamina-fill"></div></div>
+    <span id="stamina-pct">100%</span>
+    <span id="buffs" title="当前增益"></span>
   </div>
 
   <div class="stage-wrap">
-    <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟"></canvas>
+    <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟">你的浏览器不支持 Canvas，换个浏览器再来跑马拉松吧。</canvas>
+    <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
     <div id="overlay" class="overlay">
-      <h2 id="overlay-title">准备好了吗，冒险者？</h2>
+      <h2 id="overlay-title" tabindex="-1">准备好了吗，冒险者？</h2>
       <p id="overlay-text"><kbd>空格</kbd> / 点按跳跃（可二段跳），<kbd>↓</kbd> / 下滑躲避飞鸟，<kbd>P</kbd> 暂停。<br>🥤回耐力 🧲吸金币 🛡️挡一次撞击 ⚡极速爆发 🛼轮滑碾碎障碍 🎅金币双倍<br>贴着障碍擦身而过有连击奖励，雪球滚得快要提前跳！</p>
       <button id="start-btn" type="button">开始跑！</button>
       <button id="share-btn" type="button" hidden>复制成绩，去群里晒</button>
@@ -47,9 +49,9 @@
   <section class="upgrades">
     <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
     <div class="upgrade-grid">
-      <button class="upgrade" id="up-stamina" type="button"></button>
-      <button class="upgrade" id="up-speed" type="button"></button>
-      <button class="upgrade" id="up-luck" type="button"></button>
+      <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15 · 30 分</button>
+      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>全程更快·跑更远 · 30 分</button>
+      <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现 · 30 分</button>
     </div>
     <p class="medals" id="medals"></p>
   </section>

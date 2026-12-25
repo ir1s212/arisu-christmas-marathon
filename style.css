@@ -2,7 +2,7 @@
 :root {
   --ink: #eef4fb;
   --muted: #b9cadd;
-  --faint: #7e97b3;
+  --faint: #a9c2da;
   --panel: #10233a;
   --panel-2: #1d3350;
   --line: #33506f;
@@ -84,10 +84,10 @@ h1 .title-accent { color: var(--gold); }
 }
 #stamina-fill {
   height: 100%; width: 100%;
+  transform-origin: left center;
   background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
   border-radius: 999px;
   box-shadow: 0 0 12px rgba(168, 230, 176, .55);
-  transition: width .15s linear;
 }
 #buffs { min-width: 64px; text-align: left; font-size: 17px; letter-spacing: 2px; }
 
@@ -180,7 +180,7 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 }
 .upgrade:hover:not(:disabled) { border-color: var(--gold); }
 .upgrade:active:not(:disabled) { box-shadow: 0 1px 0 #0a1626, 0 3px 8px rgba(0, 0, 0, .3); }
-.upgrade:disabled { opacity: .45; cursor: default; }
+.upgrade:disabled { opacity: .68; cursor: default; }
 .medals { color: var(--gold); min-height: 22px; margin: 14px 0 0; font-weight: 600; }
 footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
 
@@ -207,3 +207,7 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   button { transition: none; }
   #stamina-fill { transition: none; }
 }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#stamina-pct { font-variant-numeric: tabular-nums; min-width: 42px; text-align: left; }
+#overlay-title:focus { outline: none; }
