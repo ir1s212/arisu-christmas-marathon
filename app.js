@@ -17,8 +17,9 @@ fitCanvas();
 let save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
 try {
   const raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
-  save.best = Number(raw.best) || 0; save.points = Number(raw.points) || 0;
-  if (raw.up && typeof raw.up === "object") ["stamina","speed","luck"].forEach((k) => { save.up[k] = Number(raw.up[k]) || 0; });
+  const clampNum = (v, max) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
+  save.best = clampNum(raw.best, 4219); save.points = clampNum(raw.points, 999999);
+  if (raw.up && typeof raw.up === "object") ["stamina","speed","luck"].forEach((k) => { save.up[k] = clampNum(raw.up[k], k === "luck" ? 5 : 99); });
 } catch (e) {}
 function persist() { try { localStorage.setItem("arisu-marathon", JSON.stringify(save)); } catch (e) {} }
 
