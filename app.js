@@ -73,6 +73,10 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { if (e.code === "ArrowDown") setDuck(false); });
 let tapTimer = null;
 canvas.addEventListener("pointerdown", (e) => {
+  if (eggs && eggs.onCanvasTap) {
+    const r = canvas.getBoundingClientRect();
+    eggs.onCanvasTap((e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H, W);
+  }
   if (!running) return;
   clearTimeout(tapTimer);
   tapTimer = setTimeout(() => jump(), 110);
@@ -227,7 +231,7 @@ function update(dt) {
 
   // 生成
   spawnT -= dt;
-  if (spawnT <= 0) { spawnObstacle(); spawnT = Math.max(0.62, 1.35 - dist / 4200) * (0.8 + Math.random() * 0.55); }
+  if (spawnT <= 0) { spawnObstacle(); spawnT = Math.max(0.62, 600 / speed, 1.35 - dist / 4200) * (0.85 + Math.random() * 0.5); } // 高速时保证落点间距
   itemT -= dt;
   if (itemT <= 0) { if (Math.random() < itemChance() * 4) spawnItem(); itemT = 2.6; }
   coinT -= dt;
