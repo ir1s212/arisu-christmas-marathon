@@ -10,7 +10,21 @@ try { save = Object.assign(save, JSON.parse(localStorage.getItem("arisu-marathon
 function persist() { try { localStorage.setItem("arisu-marathon", JSON.stringify(save)); } catch (e) {} }
 
 // ---- 游戏状态 ----
-let running = false, lastTs = 0;
+let running = false, paused = false, lastTs = 0, lastScore = null;
+// ---- 音效（WebAudio 合成，无音频文件）----
+let audioCtx = null, soundOn = true;
+function beep(freq, dur, type, vol) {
+  if (!soundOn) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.08, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
 let dist, coins, stamina, speed, player, obstacles, items, coinList, spawnT, itemT, coinT;
 let shield, magnetT, burstT, milestonesHit, shake, flashText, flashT;
 const MILESTONES = [1000, 2000, 3000, 4219];
@@ -30,13 +44,14 @@ function reset() {
 
 function jump() {
   if (!running) return;
-  if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; }
+  if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; beep(player.jumps === 1 ? 520 : 700, 0.12, "triangle", 0.05); }
 }
 function setDuck(v) { if (running) player.ducking = v && player.y >= GROUND - 1; }
 
 addEventListener("keydown", (e) => {
   if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); running ? jump() : start(); }
   if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
+  if (e.code === "KeyP") togglePause();
 });
 addEventListener("keyup", (e) => { if (e.code === "ArrowDown") setDuck(false); });
 canvas.addEventListener("pointerdown", (e) => { if (running) jump(); });
@@ -49,10 +64,31 @@ $("jump-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); runni
 $("duck-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); setDuck(true); });
 $("duck-btn").addEventListener("pointerup", () => setDuck(false));
 $("start-btn").addEventListener("click", start);
+function togglePause() {
+  if (!running) return;
+  paused = !paused;
+  $("pause-btn").textContent = paused ? "▶ 继续" : "⏸ 暂停";
+  if (!paused) { lastTs = performance.now(); requestAnimationFrame(loop); }
+  else draw();
+}
+$("pause-btn").addEventListener("click", togglePause);
+$("sound-btn").addEventListener("click", () => {
+  soundOn = !soundOn;
+  $("sound-btn").textContent = soundOn ? "🔊 音效开" : "🔇 音效关";
+});
+$("share-btn").addEventListener("click", async () => {
+  if (!lastScore) return;
+  const text = "🎄 我在爱丽丝的圣诞马拉松跑了 " + lastScore.d + " 米，拿到 " + lastScore.coins +
+    " 枚金币" + (lastScore.d >= 4219 ? "，全程完赛🥇" : "") + "！你能跑多远？\n" + location.href.split("#")[0];
+  try { await navigator.clipboard.writeText(text); $("share-btn").textContent = "已复制，去群里晒吧！"; }
+  catch (e) { $("share-btn").textContent = "复制失败，长按成绩手动复制"; }
+});
 
 function start() {
-  reset(); running = true; lastTs = performance.now();
+  reset(); running = true; paused = false; lastTs = performance.now();
+  $("pause-btn").textContent = "⏸ 暂停";
   $("overlay").hidden = true;
+  beep(659, 0.15, "triangle", 0.07);
   requestAnimationFrame(loop);
 }
 
@@ -73,6 +109,10 @@ function gameOver() {
   $("overlay-text").innerHTML = medal + "<br>金币 " + coins + " 枚，获得里程积分 " + earned +
     " 分（现有 " + save.points + " 分）。<br>积分可以在下方升级耐力 / 速度 / 幸运。";
   $("start-btn").textContent = "再跑一次！";
+  lastScore = { d, coins };
+  $("share-btn").hidden = false;
+  $("share-btn").textContent = "复制成绩，去群里晒";
+  beep(d >= 1000 ? 880 : 440, 0.35, "triangle", 0.08);
   $("overlay").hidden = false;
 }
 
@@ -97,7 +137,7 @@ function spawnCoins() {
 function flash(text) { flashText = text; flashT = 1.6; }
 
 function loop(ts) {
-  if (!running) return;
+  if (!running || paused) return;
   const dt = Math.min((ts - lastTs) / 1000, 0.05); lastTs = ts;
   update(dt); draw();
   if (running) requestAnimationFrame(loop);
@@ -119,7 +159,7 @@ function update(dt) {
       milestonesHit.add(m);
       stamina = Math.min(maxStamina(), stamina + 22);
       coins += 10;
-      flash("🎁 " + m + " 米里程碑宝箱！耐力 +22，金币 +10");
+      flash("🎁 " + m + " 米里程碑宝箱！耐力 +22，金币 +10"); beep(784,0.2,"triangle",0.08); setTimeout(()=>beep(1047,0.25,"triangle",0.08),140);
     }
   });
 
@@ -147,7 +187,7 @@ function update(dt) {
       o.hit = true;
       if (burstT > 0) { flash("⚡ 极速爆发，撞碎它！"); coins += 2; }
       else if (shield) { shield = false; flash("🛡️ 绝对防御挡下了一次撞击！"); }
-      else { stamina -= 18; shake = 0.35; flash("💥 撞上了！耐力 -18"); }
+      else { stamina -= 18; shake = 0.35; flash("💥 撞上了！耐力 -18"); beep(160,0.25,"sawtooth",0.06); }
     }
   });
   // 道具
@@ -155,7 +195,7 @@ function update(dt) {
   items.forEach((it) => {
     it.x -= curSpeed * dt;
     if (Math.abs(it.x - px) < 42 && Math.abs(it.y - (player.y - 34)) < 58) {
-      it.got = true;
+      it.got = true; beep(880,0.16,"triangle",0.07);
       if (it.emoji === "🥤") { stamina = Math.min(maxStamina(), stamina + 26); flash("🥤 能量饮料，耐力 +26"); }
       if (it.emoji === "🧲") { magnetT = 8; flash("🧲 魔法磁铁，金币都过来！"); }
       if (it.emoji === "🛡️") { shield = true; flash("🛡️ 绝对防御已就绪"); }
@@ -170,7 +210,7 @@ function update(dt) {
       c.x += (px - c.x) * dt * 6;
       c.y += ((player.y - 34) - c.y) * dt * 6;
     }
-    if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins++; }
+    if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins++; beep(1180,0.07,"sine",0.03); }
   });
 
   if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
@@ -235,6 +275,19 @@ function draw() {
     ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
+  // 雪花
+  ctx.fillStyle = "rgba(255,255,255,.85)";
+  const snowT = performance.now() / 1000;
+  for (let i = 0; i < 70; i++) {
+    const sx = (i * 137 + Math.sin(snowT + i) * 22) % W;
+    const sy = (i * 89 + snowT * (26 + (i % 5) * 9)) % H;
+    ctx.beginPath(); ctx.arc(sx, sy, 1.4 + (i % 3), 0, Math.PI * 2); ctx.fill();
+  }
+  if (paused) {
+    ctx.fillStyle = "rgba(8,18,32,.5)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 34px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("⏸ 暂停中，喘口气", W / 2, H / 2); ctx.textAlign = "left";
+  }
   if (flashT > 0) {
     ctx.fillStyle = "rgba(8,18,32,.55)";
     ctx.fillRect(W / 2 - 270, 16, 540, 42);
