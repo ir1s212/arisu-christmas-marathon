@@ -106,6 +106,13 @@ $("sound-btn").addEventListener("click", () => {
   $("sound-btn").textContent = soundOn ? "🔊 音效开" : "🔇 音效关";
   if (typeof setMuted === "function") setMuted(!soundOn);
 });
+$("full-btn").addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    await $("stage-wrap").requestFullscreen();
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape").catch(() => {});
+  } catch (e) { /* 不支持全屏的浏览器（iOS Safari）静默，横屏也能玩 */ }
+});
 $("share-btn").addEventListener("click", async () => {
   if (!lastScore) return;
   const text = "🎄 我在爱丽丝的圣诞马拉松跑了 " + lastScore.d + " 米，拿到 " + lastScore.coins +

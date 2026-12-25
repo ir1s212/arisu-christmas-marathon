@@ -24,8 +24,8 @@ body {
 }
 ::selection { background: rgba(255, 217, 77, .35); }
 .wrap {
-  max-width: 920px; margin: 0 auto; text-align: center;
-  padding: 18px 16px calc(40px + env(safe-area-inset-bottom));
+  max-width: 1600px; margin: 0 auto; text-align: center;
+  padding: 14px 12px calc(40px + env(safe-area-inset-bottom));
 }
 
 /* ---- 顶部彩灯串 ---- */
@@ -63,7 +63,7 @@ h1 .title-accent { color: var(--gold); }
 /* ---- HUD ---- */
 .hud {
   display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;
-  font-size: 15px; margin-bottom: 10px;
+  font-size: clamp(15px, 1.6vw, 19px); margin-bottom: 10px;
 }
 .hud span {
   background: rgba(16, 35, 58, .75);
@@ -72,10 +72,12 @@ h1 .title-accent { color: var(--gold); }
   padding: 6px 16px;
   font-variant-numeric: tabular-nums;
 }
-.hud strong { color: var(--gold); font-size: 17px; }
+.hud strong { color: var(--gold); font-size: clamp(17px, 1.9vw, 23px); }
 .stamina-row {
   display: flex; align-items: center; gap: 10px;
-  max-width: 640px; margin: 0 auto 14px; font-size: 14px; color: var(--muted);
+  width: min(100%, max(320px, calc((100vh - 320px) * 2.5)));
+  width: min(100%, max(320px, calc((100dvh - 320px) * 2.5)));
+  margin: 0 auto 12px; font-size: clamp(14px, 1.4vw, 17px); color: var(--muted);
 }
 .stamina-bar {
   flex: 1; height: 16px; background: var(--panel);
@@ -96,7 +98,21 @@ h1 .title-accent { color: var(--gold); }
   position: relative; border-radius: 20px; overflow: hidden;
   border: 1px solid rgba(168, 230, 176, .25);
   box-shadow: 0 16px 36px rgba(0, 0, 0, .45), 0 0 0 4px rgba(16, 35, 58, .6);
+  /* 画面尽量占满：宽度吃满容器，但高度别顶出屏幕（预留标题/HUD/按钮约 320px），900:360=2.5 */
+  width: min(100%, max(320px, calc((100vh - 320px) * 2.5)));
+  width: min(100%, max(320px, calc((100dvh - 320px) * 2.5)));
+  margin: 0 auto;
 }
+.stage-wrap:fullscreen, .stage-wrap:-webkit-full-screen {
+  width: 100%; height: 100%; border-radius: 0; border: none;
+  display: flex; align-items: center; justify-content: center;
+  background: #0a1626;
+}
+.stage-wrap:fullscreen canvas, .stage-wrap:-webkit-full-screen canvas {
+  width: min(100vw, calc(100vh * 2.5));
+  width: min(100vw, calc(100dvh * 2.5));
+}
+.rotate-hint { display: none; color: var(--gold); font-size: 14px; margin: 10px 0 0; }
 canvas {
   display: block; width: 100%; height: auto;
   background: linear-gradient(180deg, #0d2138 0%, #1a3a5c 72%, #eaf3fb 72.2%, #dbeaf7 100%);
@@ -149,7 +165,11 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 }
 #share-btn:active { box-shadow: 0 1px 0 #c79a2e, 0 4px 10px rgba(0, 0, 0, .35); }
 
-.touch-btns { display: flex; gap: 10px; margin-top: 14px; }
+.touch-btns {
+  display: flex; gap: 10px; margin: 14px auto 0;
+  width: min(100%, max(320px, calc((100vh - 320px) * 2.5)));
+  width: min(100%, max(320px, calc((100dvh - 320px) * 2.5)));
+}
 .touch-btns button {
   flex: 1; padding: 18px 6px; font-size: 17px; white-space: nowrap;
   background: linear-gradient(180deg, #24466b, var(--panel-2));
@@ -163,10 +183,11 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   color: #12331a; border-color: #7cc98a;
   box-shadow: 0 4px 0 #5da868, 0 8px 16px rgba(0, 0, 0, .3);
 }
-#pause-btn, #sound-btn { flex: .8; font-size: 15px; }
+#pause-btn, #sound-btn, #full-btn { flex: .8; font-size: 15px; }
 
 /* ---- 升级 ---- */
-.upgrades { margin-top: 28px; }
+.upgrades { margin: 28px auto 0; max-width: 920px; }
+.achievements-wrap, footer { max-width: 920px; margin-left: auto; margin-right: auto; }
 .upgrades h2 { font-size: 18px; margin: 0 0 12px; }
 .points { color: #9db6cf; font-size: 14px; font-weight: 400; }
 .points strong { color: var(--gold); font-variant-numeric: tabular-nums; }
@@ -186,7 +207,9 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 
 /* ---- 移动端 ---- */
 @media (max-width: 560px) {
-  .wrap { padding: 12px 10px calc(32px + env(safe-area-inset-bottom)); }
+  .wrap { padding: 10px 6px calc(32px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 21px; }
+  .sub { margin-bottom: 10px; }
   .hud { gap: 6px; font-size: 14px; }
   .hud span { padding: 5px 11px; }
   .hud strong { font-size: 15px; }
@@ -197,12 +220,36 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .overlay p { font-size: 14px; line-height: 1.55; margin-bottom: 10px; }
   #start-btn { font-size: 17px; padding: 11px 30px; }
   #share-btn { margin-top: 8px; padding: 10px 20px; font-size: 15px; }
-  .touch-btns { gap: 8px; }
-  .touch-btns button { padding: 16px 2px; font-size: 15px; }
+  .touch-btns { gap: 6px; }
+  .touch-btns button { padding: 16px 2px; font-size: 14px; }
   #jump-btn { font-size: 18px; }
-  #pause-btn, #sound-btn { font-size: 13px; }
+  #pause-btn, #sound-btn, #full-btn { font-size: 12px; }
   .upgrade { min-width: 0; flex: 1 1 30%; padding: 10px 6px; font-size: 14px; }
   .garland i { width: 9px; height: 9px; }
+}
+
+/* ---- 手机竖屏：提示横屏/全屏 ---- */
+@media (orientation: portrait) and (max-width: 600px) {
+  .rotate-hint { display: block; }
+}
+
+/* ---- 手机横屏（矮屏）：藏起标题区，画面吃满高度 ---- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .wrap { padding: 6px 8px calc(16px + env(safe-area-inset-bottom)); }
+  .garland, h1, .sub { display: none; }
+  .hud { margin-bottom: 6px; font-size: 13px; }
+  .hud span { padding: 3px 10px; }
+  .hud strong { font-size: 15px; }
+  .stamina-row, .stage-wrap, .touch-btns {
+    width: min(100%, max(320px, calc((100vh - 150px) * 2.5)));
+    width: min(100%, max(320px, calc((100dvh - 150px) * 2.5)));
+  }
+  .stamina-row { margin-bottom: 6px; font-size: 13px; }
+  .touch-btns { margin-top: 8px; }
+  .touch-btns button { padding: 10px 2px; font-size: 14px; }
+  #jump-btn { font-size: 16px; }
+  .overlay { padding: 8px 12px; overflow-y: auto; }
+  .overlay p { font-size: 13px; line-height: 1.5; margin-bottom: 8px; }
 }
 
 /* ---- 减少动效 ---- */

@@ -28,7 +28,7 @@
     <span id="buffs" title="当前增益"></span>
   </div>
 
-  <div class="stage-wrap">
+  <div class="stage-wrap" id="stage-wrap">
     <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟">你的浏览器不支持 Canvas，换个浏览器再来跑马拉松吧。</canvas>
     <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
     <div id="overlay" class="overlay">
@@ -39,10 +39,13 @@
     </div>
   </div>
 
+  <p class="rotate-hint">📱 把手机横过来，或点「⛶ 全屏」，画面会大很多！</p>
+
   <div class="touch-btns">
     <button id="duck-btn" type="button">⬇ 躲避</button>
     <button id="pause-btn" type="button">⏸ 暂停</button>
     <button id="sound-btn" type="button">🔊 音效开</button>
+    <button id="full-btn" type="button">⛶ 全屏</button>
     <button id="jump-btn" type="button">⬆ 跳跃</button>
   </div>
 
