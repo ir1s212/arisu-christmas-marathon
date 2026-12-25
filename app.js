@@ -275,6 +275,7 @@ function update(dt) {
   });
 
   if (eggs) eggs.update(dt, { dist, coins, running, player });
+  if (dist >= 4219) { dist = 4219; draw(); gameOver(); return; }
   if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
   updateHud();
 }
@@ -300,7 +301,7 @@ function draw() {
   ctx.font = "30px serif";
   for (let i = 0; i < 7; i++) {
     const x = ((i * 190 - (dist * 6) % 190) + W) % (W + 60) - 30;
-    ctx.fillText("🎄", x, GROUND - 6);
+    ctx.globalAlpha = 0.45; ctx.fillText("🌲", x, GROUND - 6); ctx.globalAlpha = 1;
   }
   // 跑道
   ctx.fillStyle = "rgba(255,255,255,.75)";
@@ -373,9 +374,9 @@ function draw() {
   }
   if (flashT > 0) {
     ctx.fillStyle = "rgba(8,18,32,.55)";
-    ctx.fillRect(W / 2 - 270, 16, 540, 42);
-    ctx.fillStyle = "#ffd94d"; ctx.font = "bold 21px sans-serif"; ctx.textAlign = "center";
-    ctx.fillText(flashText, W / 2, 44);
+    ctx.fillRect(W / 2 - 300, 12, 600, 52);
+    ctx.fillStyle = "#ffd94d"; const fs = Math.min(34, Math.max(21, 21 * W / Math.max(320, canvas.clientWidth || W))); ctx.font = "bold " + fs + "px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(flashText, W / 2, 48);
     ctx.textAlign = "left";
   }
 }
