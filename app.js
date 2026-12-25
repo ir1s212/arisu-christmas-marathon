@@ -270,7 +270,7 @@ function update(dt) {
       it.got = true; beep(880,0.16,"triangle",0.07);
       if (it.emoji === "🥤") { stamina = Math.min(maxStamina(), stamina + 26); flash("🥤 能量饮料，耐力 +26"); }
       if (it.emoji === "🧲") { magnetT = 8; flash("🧲 魔法磁铁，金币都过来！"); }
-      if (it.emoji === "🛡️") { shield = true; flash("🛡️ 绝对防御已就绪"); }
+      if (it.emoji === "🛡️") { if (shield) { stamina = Math.min(maxStamina(), stamina + 10); flash("🛡️ 已有护盾，转化为耐力 +10"); } else { shield = true; flash("🛡️ 绝对防御已就绪"); } }
       if (it.emoji === "⚡") { burstT = 3.2; flash("⚡ 极速爆发！"); }
       if (it.emoji === "🛼") { skateT = 5; flash("🛼 轮滑鞋！加速并碾碎地面障碍"); }
       if (it.emoji === "🎅") { hatT = 10; flash("🎅 圣诞帽！金币双倍 10 秒"); }
@@ -298,7 +298,7 @@ function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).text
 function updateHud() {
   setText("hud-dist", Math.floor(dist));
   setText("hud-coins", coins);
-  setText("hud-best", save.best);
+  setText("hud-best", Math.max(save.best, Math.floor(dist || 0)));
   const pct = Math.round(Math.max(0, (stamina / maxStamina()) * 100));
   if (hudCache.stamina !== pct) {
     hudCache.stamina = pct;
@@ -430,6 +430,8 @@ UPGRADES.forEach((u) => {
     const cost = upgradeCost(save.up[u.key]);
     if (save.points < cost) return;
     save.points -= cost; save.up[u.key]++;
+    if (running && u.key === "speed") speed += 18;
+    if (running && u.key === "stamina") stamina = Math.min(maxStamina(), stamina + 15);
     persist(); renderUpgrades();
   });
 });
