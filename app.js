@@ -441,5 +441,6 @@ UPGRADES.forEach((u) => {
 });
 
 document.addEventListener("visibilitychange", () => { if (document.hidden && running && !paused) togglePause(); });
+addEventListener("blur", () => { setDuck(false); if (running && !paused) togglePause(); });
 reset(); updateHud(); renderUpgrades(); draw();
 if (typeof renderAchievements === "function") renderAchievements(document.getElementById("achievements"));
