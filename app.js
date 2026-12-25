@@ -327,4 +327,5 @@ UPGRADES.forEach((u) => {
   });
 });
 
+document.addEventListener("visibilitychange", () => { if (document.hidden && running && !paused) togglePause(); });
 reset(); updateHud(); renderUpgrades(); draw();
