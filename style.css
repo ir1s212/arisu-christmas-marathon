@@ -192,7 +192,11 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .hud strong { font-size: 15px; }
   #buffs { min-width: 44px; }
   .stage-wrap { border-radius: 16px; }
-  .overlay { padding: 14px; }
+  .overlay { padding: 10px 12px; justify-content: flex-start; overflow-y: auto; }
+  .overlay h2 { font-size: 19px; margin-bottom: 4px; }
+  .overlay p { font-size: 13px; line-height: 1.55; margin-bottom: 10px; }
+  #start-btn { font-size: 17px; padding: 11px 30px; }
+  #share-btn { margin-top: 8px; padding: 10px 20px; font-size: 15px; }
   .touch-btns { gap: 8px; }
   .touch-btns button { padding: 16px 2px; font-size: 15px; }
   #jump-btn { font-size: 18px; }

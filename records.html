@@ -178,8 +178,8 @@ var MEDALS = [
 ];
 var UPGRADES = [
   { key: "stamina", name: "💪 耐力", effect: function (lv) { return "耐力上限 <strong>" + (100 + lv * 15) + "</strong>（每级 +15）"; } },
-  { key: "speed",   name: "👟 速度", effect: function (lv) { return "起步速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18）"; } },
-  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具出现率 <strong>" + Math.round((0.16 + lv * 0.035) * 100) + "%</strong>（每级 +3.5%）"; } }
+  { key: "speed",   name: "👟 速度", effect: function (lv) { return "全程速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18）"; } },
+  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具出现率 <strong>" + Math.round(Math.min(0.24, 0.14 + lv * 0.02) * 100) + "%</strong>（每级 +2%，上限 24%）"; } }
 ];
 function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; }
 function upgradeCost(lv) { return 30 + lv * 35; }

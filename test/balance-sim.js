@@ -7,7 +7,7 @@
  *   距离速率 = 当前速度 / 14 (m/s)；⚡爆发 1.55 倍速 3.2s 且撞击免疫
  *   耐力消耗 (1.05 + dist/2600) /s；撞障碍 -18（🛡️挡一次）
  *   里程碑 1000/2000/3000/4219：+22 耐力（不超上限）+10 金币
- *   道具：每 2.6s 判定一次，生成概率 (0.16 + 0.035*幸运级) * 4（>1 时恒生成）
+ *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<35 时饮料保底池
  *         池子 [🥤,🥤,🧲,🛡️,⚡]，🥤 +26 耐力（不超上限），🧲 8s，🛡️ 一次，⚡ 3.2s
  *   障碍：间隔 max(0.62, 1.35 - dist/4200) * U(0.8, 1.35) 秒
  *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/50) + 金币
@@ -36,7 +36,7 @@ const MILESTONES = [1000, 2000, 3000, 4219];
 
 function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
   const maxStamina = 100 + up.stamina * 15;
-  const itemSpawnProb = Math.min(1, (0.16 + up.luck * 0.035) * 4);
+  const itemSpawnProb = Math.min(0.24, 0.14 + up.luck * 0.02) * 4;
   let dist = 0, coins = 0, stamina = maxStamina;
   let speed = 330 + up.speed * 18;
   let shield = false, magnetT = 0, burstT = 0;
@@ -45,7 +45,7 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
   const hitMs = new Set();
   const dt = 0.05;
 
-  while (stamina > 0 && t < 1800) {
+  while (stamina > 0 && dist < 4219 && t < 1800) {
     t += dt;
     const curSpeed = speed * (burstT > 0 ? 1.55 : 1);
     dist += (curSpeed * dt) / 14;
@@ -77,7 +77,7 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
     itemT -= dt;
     if (itemT <= 0) {
       if (rng() < itemSpawnProb && rng() < itemPickup) {
-        const pool = ["drink", "drink", "magnet", "shield", "burst"];
+        const pool = stamina < 35 ? ["drink","drink","drink","drink","drink","magnet","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
         const kind = pool[Math.floor(rng() * pool.length)];
         if (kind === "drink") { stamina = Math.min(maxStamina, stamina + 26); drinks++; }
         else if (kind === "magnet") magnetT = 8;
@@ -96,7 +96,7 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
     }
   }
   return {
-    dist: Math.floor(dist), coins, hits, obstacles, drinks, time: t,
+    dist: Math.floor(Math.min(dist, 4219)), coins, hits, obstacles, drinks, time: t,
     points: Math.floor(dist / 50) + coins,
     finished: dist >= 4219,
   };
@@ -129,7 +129,7 @@ console.log(`圣诞马拉松耐力经济模拟：每场景 ${N} 局，道具拾�
 console.log("撞击率 = 每个障碍被撞上的概率（0=完美走位，0.35≈新手频繁撞）\n");
 
 for (const { label, up } of UPGRADE_SETS) {
-  console.log(`【${label.trim()}】耐力上限 ${100 + up.stamina * 15}，道具生成率 ${Math.min(100, (0.16 + up.luck * 0.035) * 400).toFixed(0)}%/2.6s`);
+  console.log(`【${label.trim()}】耐力上限 ${100 + up.stamina * 15}，道具生成率 ${(Math.min(24, 14 + up.luck * 2) * 4).toFixed(0)}%/2.6s`);
   console.log("  撞击率 | 中位距离 |  P10  |  P90  | ≥1000m | 完赛4219 | 平均积分 | 撞击/分钟");
   for (const hp of HIT_PROBS) {
     const rng = makeRng(20261225 + up.stamina * 1000 + up.speed * 100 + up.luck * 10 + Math.round(hp * 100));

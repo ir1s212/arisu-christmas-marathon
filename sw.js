@@ -1,13 +1,18 @@
 "use strict";
 // 爱丽丝的圣诞马拉松 Service Worker：预缓存游戏文件，离线可玩。
 // 更新游戏文件后把 CACHE_VERSION 数字 +1，旧缓存会在 activate 时清掉。
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const CACHE_NAME = "arisu-christmas-marathon-" + CACHE_VERSION;
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./achievements.js",
+  "./easter.js",
+  "./music.js",
+  "./theme.js",
+  "./records.html",
   "./manifest.webmanifest",
 ];
 
