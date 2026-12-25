@@ -123,10 +123,10 @@
       const card = document.createElement("div");
       card.className = "ach-card" + (unlocked ? " ach-unlocked" : " ach-locked");
       card.title = ach.desc + (unlocked ? "（已解锁 " + new Date(state.unlocked[ach.id]).toLocaleDateString() + "）" : "（未解锁）");
-      card.style.cssText = "width:104px;padding:10px 6px;border-radius:14px;text-align:center;" +
+      card.style.cssText = "width:112px;padding:10px 6px;border-radius:14px;text-align:center;" +
         (unlocked
           ? "background:#fdf6e3;color:#3a3325;border:2px solid #f2b93c;"
-          : "background:#10233a;color:#7e97b3;border:2px solid #33506f;opacity:.75;");
+          : "background:#10233a;color:#a9c2da;border:2px solid #33506f;opacity:.75;");
       const icon = document.createElement("div");
       icon.textContent = unlocked ? ach.icon : "🔒";
       icon.style.cssText = "font-size:26px;line-height:1.3;";
@@ -135,7 +135,7 @@
       name.style.cssText = "font-size:13px;font-weight:700;margin-top:2px;";
       const desc = document.createElement("div");
       desc.textContent = ach.desc;
-      desc.style.cssText = "font-size:11px;line-height:1.5;margin-top:2px;";
+      desc.style.cssText = "font-size:12px;line-height:1.55;margin-top:2px;";
       card.appendChild(icon); card.appendChild(name); card.appendChild(desc);
       grid.appendChild(card);
     });
