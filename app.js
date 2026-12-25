@@ -7,7 +7,11 @@ const W = canvas.width, H = canvas.height, GROUND = H * 0.72;
 
 // ---- 存档：最佳成绩 / 里程积分 / 升级等级 ----
 let save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
-try { save = Object.assign(save, JSON.parse(localStorage.getItem("arisu-marathon") || "{}")); } catch (e) {}
+try {
+  const raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
+  save.best = Number(raw.best) || 0; save.points = Number(raw.points) || 0;
+  if (raw.up && typeof raw.up === "object") ["stamina","speed","luck"].forEach((k) => { save.up[k] = Number(raw.up[k]) || 0; });
+} catch (e) {}
 function persist() { try { localStorage.setItem("arisu-marathon", JSON.stringify(save)); } catch (e) {} }
 
 // ---- 游戏状态 ----
@@ -33,7 +37,7 @@ const MILESTONES = [1000, 2000, 3000, 4219];
 
 function maxStamina() { return 100 + save.up.stamina * 15; }
 function baseSpeed() { return 330 + save.up.speed * 18; }
-function itemChance() { return 0.16 + save.up.luck * 0.035; }
+function itemChance() { return Math.min(0.24, 0.14 + save.up.luck * 0.02); }
 
 function reset() {
   dist = 0; coins = 0; stamina = maxStamina(); speed = baseSpeed();
@@ -46,27 +50,34 @@ function reset() {
 }
 
 function jump() {
-  if (!running) return;
+  if (!running || paused) return;
   if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; if (eggs) eggs.onJump(player.jumps); beep(player.jumps === 1 ? 520 : 700, 0.12, "triangle", 0.05); }
 }
 function setDuck(v) { if (running) { player.ducking = v && player.y >= GROUND - 1; if (eggs) eggs.onDuck(player.ducking); } }
 
 addEventListener("keydown", (e) => {
   if (!running && e.target && e.target.closest && e.target.closest("button,input")) return;
-  if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); running ? jump() : start(); }
+  if ((e.code === "Space" || e.code === "ArrowUp") && !e.repeat) { e.preventDefault(); running ? jump() : start(); }
   if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
   if (e.code === "KeyP") togglePause();
 });
 addEventListener("keyup", (e) => { if (e.code === "ArrowDown") setDuck(false); });
-canvas.addEventListener("pointerdown", (e) => { if (running) jump(); });
+let tapTimer = null;
+canvas.addEventListener("pointerdown", (e) => {
+  if (!running) return;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => jump(), 110);
+});
 let touchY = null;
 canvas.addEventListener("touchstart", (e) => { touchY = e.touches[0].clientY; }, { passive: true });
 canvas.addEventListener("touchmove", (e) => {
-  if (touchY !== null && e.touches[0].clientY - touchY > 36) { setDuck(true); setTimeout(() => setDuck(false), 420); touchY = null; }
+  if (touchY !== null && e.touches[0].clientY - touchY > 36) { clearTimeout(tapTimer); setDuck(true); setTimeout(() => setDuck(false), 420); touchY = null; }
 }, { passive: true });
 $("jump-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); running ? jump() : start(); });
 $("duck-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); setDuck(true); });
 $("duck-btn").addEventListener("pointerup", () => setDuck(false));
+$("duck-btn").addEventListener("pointerleave", () => setDuck(false));
+$("duck-btn").addEventListener("pointercancel", () => setDuck(false));
 $("start-btn").addEventListener("click", start);
 function togglePause() {
   if (!running) return;
@@ -145,7 +156,7 @@ function spawnObstacle() {
   obstacles.push({
     x: W + 50, emoji: kinds[Math.floor(Math.random() * kinds.length)],
     flying, w: 44, h: flying ? 36 : 58,
-    y: flying ? GROUND - 78 : GROUND,
+    y: flying ? GROUND - 52 : GROUND,
   });
 }
 function spawnItem() {
@@ -168,7 +179,7 @@ function scheduleLoop() { if (!rafId) rafId = requestAnimationFrame(loop); }
 function loop(ts) {
   rafId = 0;
   if (!running || paused) return;
-  const dt = Math.min((ts - lastTs) / 1000, 0.05); lastTs = ts;
+  const dt = Math.min((ts - lastTs) / 1000, 0.033); lastTs = ts;
   update(dt); draw();
   if (running) scheduleLoop();
 }
