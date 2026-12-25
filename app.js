@@ -45,9 +45,9 @@ function reset() {
 
 function jump() {
   if (!running) return;
-  if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; beep(player.jumps === 1 ? 520 : 700, 0.12, "triangle", 0.05); }
+  if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; if (eggs) eggs.onJump(player.jumps); beep(player.jumps === 1 ? 520 : 700, 0.12, "triangle", 0.05); }
 }
-function setDuck(v) { if (running) player.ducking = v && player.y >= GROUND - 1; }
+function setDuck(v) { if (running) { player.ducking = v && player.y >= GROUND - 1; if (eggs) eggs.onDuck(player.ducking); } }
 
 addEventListener("keydown", (e) => {
   if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); running ? jump() : start(); }
@@ -87,7 +87,7 @@ $("share-btn").addEventListener("click", async () => {
 });
 
 function start() {
-  reset(); running = true; paused = false; lastTs = performance.now();
+  reset(); if (eggs) eggs.onStart(); running = true; paused = false; lastTs = performance.now();
   $("pause-btn").textContent = "⏸ 暂停";
   $("overlay").hidden = true;
   beep(659, 0.15, "triangle", 0.07);
@@ -121,6 +121,7 @@ function gameOver() {
     " 分（现有 " + save.points + " 分）" + (bestCombo >= 2 ? "，最高擦身连击 x" + bestCombo : "") +
     "。<br>积分可以在下方升级耐力 / 速度 / 幸运。";
   $("start-btn").textContent = "再跑一次！";
+  if (eggs) eggs.onGameOver(d);
   lastScore = { d, coins };
   $("share-btn").hidden = false;
   $("share-btn").textContent = "复制成绩，去群里晒";
@@ -154,6 +155,11 @@ function spawnCoins() {
 }
 
 function flash(text) { flashText = text; flashT = 1.6; }
+const eggs = (typeof initEasterEggs === "function") ? initEasterEggs({
+  flash, beep,
+  addCoins: (n) => { coins += n; },
+  addStamina: (n) => { stamina = Math.min(maxStamina(), stamina + n); },
+}) : null;
 
 function loop(ts) {
   if (!running || paused) return;
@@ -252,6 +258,7 @@ function update(dt) {
     if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins += hatT > 0 ? 2 : 1; beep(1180,0.07,"sine",0.03); }
   });
 
+  if (eggs) eggs.update(dt, { dist, coins, running, player });
   if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
   updateHud();
 }
@@ -331,6 +338,7 @@ function draw() {
     ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
+  if (eggs) eggs.draw(ctx, { dist, player, running, W, H, GROUND });
   // 雪花
   ctx.fillStyle = "rgba(255,255,255,.85)";
   const snowT = performance.now() / 1000;
