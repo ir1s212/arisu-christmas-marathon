@@ -96,8 +96,8 @@ function togglePause() {
   if (!running) return;
   paused = !paused;
   $("pause-btn").textContent = paused ? "▶ 继续" : "⏸ 暂停";
-  if (!paused) { lastTs = performance.now(); scheduleLoop(); }
-  else draw();
+  if (!paused) { lastTs = performance.now(); if (typeof startMusic === "function" && soundOn) startMusic(); scheduleLoop(); }
+  else { if (typeof stopMusic === "function") stopMusic(); draw(); }
 }
 $("pause-btn").addEventListener("click", togglePause);
 $("sound-btn").addEventListener("click", () => {
