@@ -1,6 +1,7 @@
 "use strict";
 // 爱丽丝的圣诞马拉松：跑酷 + 耐力 + 道具 + 里程碑宝箱 + 积分升级，零依赖。
 const $ = (id) => document.getElementById(id);
+const REDUCED_MOTION = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const canvas = $("game"), ctx = canvas.getContext("2d");
 const W = canvas.width, H = canvas.height, GROUND = H * 0.72;
 
@@ -10,13 +11,14 @@ try { save = Object.assign(save, JSON.parse(localStorage.getItem("arisu-marathon
 function persist() { try { localStorage.setItem("arisu-marathon", JSON.stringify(save)); } catch (e) {} }
 
 // ---- 游戏状态 ----
-let running = false, paused = false, lastTs = 0, lastScore = null;
+let running = false, paused = false, lastTs = 0, rafId = 0, lastScore = null;
 // ---- 音效（WebAudio 合成，无音频文件）----
 let audioCtx = null, soundOn = true;
 function beep(freq, dur, type, vol) {
   if (!soundOn) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = type || "sine"; o.frequency.value = freq;
     g.gain.setValueAtTime(vol || 0.08, audioCtx.currentTime);
@@ -50,6 +52,7 @@ function jump() {
 function setDuck(v) { if (running) { player.ducking = v && player.y >= GROUND - 1; if (eggs) eggs.onDuck(player.ducking); } }
 
 addEventListener("keydown", (e) => {
+  if (!running && e.target && e.target.closest && e.target.closest("button,input")) return;
   if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); running ? jump() : start(); }
   if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
   if (e.code === "KeyP") togglePause();
@@ -69,7 +72,7 @@ function togglePause() {
   if (!running) return;
   paused = !paused;
   $("pause-btn").textContent = paused ? "▶ 继续" : "⏸ 暂停";
-  if (!paused) { lastTs = performance.now(); requestAnimationFrame(loop); }
+  if (!paused) { lastTs = performance.now(); scheduleLoop(); }
   else draw();
 }
 $("pause-btn").addEventListener("click", togglePause);
@@ -92,7 +95,7 @@ function start() {
   $("overlay").hidden = true;
   beep(659, 0.15, "triangle", 0.07);
   if (typeof startMusic === "function" && soundOn) startMusic();
-  requestAnimationFrame(loop);
+  scheduleLoop();
 }
 
 function gameOver() {
@@ -161,11 +164,13 @@ const eggs = (typeof initEasterEggs === "function") ? initEasterEggs({
   addStamina: (n) => { stamina = Math.min(maxStamina(), stamina + n); },
 }) : null;
 
+function scheduleLoop() { if (!rafId) rafId = requestAnimationFrame(loop); }
 function loop(ts) {
+  rafId = 0;
   if (!running || paused) return;
   const dt = Math.min((ts - lastTs) / 1000, 0.05); lastTs = ts;
   update(dt); draw();
-  if (running) requestAnimationFrame(loop);
+  if (running) scheduleLoop();
 }
 
 function update(dt) {
@@ -263,11 +268,14 @@ function update(dt) {
   updateHud();
 }
 
+const hudCache = {};
+function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).textContent = v; } }
 function updateHud() {
-  $("hud-dist").textContent = Math.floor(dist);
-  $("hud-coins").textContent = coins;
-  $("hud-best").textContent = save.best;
-  $("stamina-fill").style.width = Math.max(0, (stamina / maxStamina()) * 100) + "%";
+  setText("hud-dist", Math.floor(dist));
+  setText("hud-coins", coins);
+  setText("hud-best", save.best);
+  const pct = Math.round(Math.max(0, (stamina / maxStamina()) * 100));
+  if (hudCache.stamina !== pct) { hudCache.stamina = pct; $("stamina-fill").style.width = pct + "%"; }
   $("buffs").textContent = (shield ? "🛡️" : "") + (magnetT > 0 ? "🧲" : "") + (burstT > 0 ? "⚡" : "") +
     (skateT > 0 ? "🛼" : "") + (hatT > 0 ? "🎅" : "") + (combo >= 2 ? "🔥x" + combo : "");
 }
@@ -275,7 +283,7 @@ function updateHud() {
 function draw() {
   if (typeof skyGradient === "function") { skyGradient(ctx, dist, W, H); if (dist > 1400 && dist < 3300) aurora(ctx, performance.now() / 1000, W, auroraAlpha(dist)); } else ctx.clearRect(0, 0, W, H);
   ctx.save();
-  if (shake > 0) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
+  if (shake > 0 && !REDUCED_MOTION) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
   // 月亮与远山
   ctx.font = "40px serif"; ctx.fillText("🌕", W - 90, 58);
   ctx.font = "30px serif";
