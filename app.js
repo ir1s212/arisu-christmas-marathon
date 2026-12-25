@@ -68,8 +68,8 @@ function setDuck(v) { if (running) { player.ducking = v && player.y >= GROUND - 
 addEventListener("keydown", (e) => {
   if (!running && e.target && e.target.closest && e.target.closest("button,input")) return;
   if ((e.code === "Space" || e.code === "ArrowUp") && !e.repeat) { e.preventDefault(); running ? jump() : start(); }
-  if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
-  if (e.code === "KeyP") togglePause();
+  if (e.code === "ArrowDown") { e.preventDefault(); if (!e.repeat) setDuck(true); }
+  if (e.code === "KeyP" && !e.repeat) togglePause();
 });
 addEventListener("keyup", (e) => { if (e.code === "ArrowDown") setDuck(false); });
 let tapTimer = null;
