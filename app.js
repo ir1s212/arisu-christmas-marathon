@@ -26,7 +26,7 @@ function beep(freq, dur, type, vol) {
   } catch (e) {}
 }
 let dist, coins, stamina, speed, player, obstacles, items, coinList, spawnT, itemT, coinT;
-let shield, magnetT, burstT, milestonesHit, shake, flashText, flashT;
+let shield, magnetT, burstT, skateT, hatT, combo, comboT, bestCombo, hits, milestonesHit, shake, flashText, flashT;
 const MILESTONES = [1000, 2000, 3000, 4219];
 
 function maxStamina() { return 100 + save.up.stamina * 15; }
@@ -38,7 +38,8 @@ function reset() {
   player = { x: 130, y: GROUND, vy: 0, jumps: 0, ducking: false, runPhase: 0 };
   obstacles = []; items = []; coinList = [];
   spawnT = 0.9; itemT = 3.5; coinT = 1.2;
-  shield = false; magnetT = 0; burstT = 0;
+  shield = false; magnetT = 0; burstT = 0; skateT = 0; hatT = 0;
+  combo = 0; comboT = 0; bestCombo = 0; hits = 0;
   milestonesHit = new Set(); shake = 0; flashText = ""; flashT = 0;
 }
 
@@ -75,6 +76,7 @@ $("pause-btn").addEventListener("click", togglePause);
 $("sound-btn").addEventListener("click", () => {
   soundOn = !soundOn;
   $("sound-btn").textContent = soundOn ? "🔊 音效开" : "🔇 音效关";
+  if (typeof setMuted === "function") setMuted(!soundOn);
 });
 $("share-btn").addEventListener("click", async () => {
   if (!lastScore) return;
@@ -89,11 +91,13 @@ function start() {
   $("pause-btn").textContent = "⏸ 暂停";
   $("overlay").hidden = true;
   beep(659, 0.15, "triangle", 0.07);
+  if (typeof startMusic === "function" && soundOn) startMusic();
   requestAnimationFrame(loop);
 }
 
 function gameOver() {
   running = false;
+  if (typeof stopMusic === "function") stopMusic();
   const d = Math.floor(dist);
   const earned = Math.floor(d / 50) + coins;
   save.points += earned;
@@ -105,9 +109,17 @@ function gameOver() {
     : d >= 2000 ? "🥉 铜牌！很了不起的距离。"
     : d >= 1000 ? "🎖️ 千米里程碑达成！"
     : "爱丽丝在终点等你，下次跑远一点。";
+  let achText = "";
+  if (typeof checkAchievements === "function") {
+    const newly = checkAchievements({ dist: d, coins, hits, bestCombo, milestones: milestonesHit.size, finished: d >= 4219 });
+    if (newly.length) achText = "<br>🏆 成就解锁：" + newly.map((a) => a.icon + a.name).join("、");
+    const achEl = document.getElementById("achievements");
+    if (achEl && typeof renderAchievements === "function") renderAchievements(achEl);
+  }
   $("overlay-title").textContent = "🏁 本次 " + d + " 米" + (isBest ? "（新纪录！）" : "");
   $("overlay-text").innerHTML = medal + "<br>金币 " + coins + " 枚，获得里程积分 " + earned +
-    " 分（现有 " + save.points + " 分）。<br>积分可以在下方升级耐力 / 速度 / 幸运。";
+    " 分（现有 " + save.points + " 分）" + (bestCombo >= 2 ? "，最高擦身连击 x" + bestCombo : "") +
+    "。<br>积分可以在下方升级耐力 / 速度 / 幸运。";
   $("start-btn").textContent = "再跑一次！";
   lastScore = { d, coins };
   $("share-btn").hidden = false;
@@ -117,6 +129,13 @@ function gameOver() {
 }
 
 function spawnObstacle() {
+  if (dist > 600 && Math.random() < 0.22) {
+    obstacles.push({
+      x: W + 60, emoji: "⚪", snowball: true, flying: false,
+      w: 56, h: 62, y: GROUND, roll: 90 + Math.random() * 80, spin: 0,
+    });
+    return;
+  }
   const flying = Math.random() < 0.28;
   const kinds = flying ? ["🦉", "🦇"] : ["🎄", "🧊", "⛄", "🪨"];
   obstacles.push({
@@ -126,7 +145,7 @@ function spawnObstacle() {
   });
 }
 function spawnItem() {
-  const pool = ["🥤", "🥤", "🧲", "🛡️", "⚡"];
+  const pool = ["🥤", "🥤", "🥤", "🧲", "🛡️", "⚡", "🛼", "🎅"];
   items.push({ x: W + 50, y: GROUND - 46 - Math.random() * 90, emoji: pool[Math.floor(Math.random() * pool.length)] });
 }
 function spawnCoins() {
@@ -144,12 +163,15 @@ function loop(ts) {
 }
 
 function update(dt) {
-  const curSpeed = speed * (burstT > 0 ? 1.55 : 1);
+  const curSpeed = speed * (burstT > 0 ? 1.55 : skateT > 0 ? 1.35 : 1);
   dist += (curSpeed * dt) / 14; // 像素换算成米
   speed += dt * 4.2; // 越跑越快
   stamina -= dt * (1.05 + dist / 2600);
   if (magnetT > 0) magnetT -= dt;
   if (burstT > 0) burstT -= dt;
+  if (skateT > 0) skateT -= dt;
+  if (hatT > 0) hatT -= dt;
+  if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
   if (flashT > 0) flashT -= dt;
   if (shake > 0) shake -= dt;
 
@@ -181,13 +203,28 @@ function update(dt) {
   // 障碍
   obstacles = obstacles.filter((o) => o.x > -70);
   obstacles.forEach((o) => {
-    o.x -= curSpeed * dt;
+    o.x -= (curSpeed + (o.roll || 0)) * dt;
+    if (o.snowball) o.spin -= ((curSpeed + o.roll) * dt) / 30;
     const oTop = o.y - o.h, oBot = o.y;
     if (!o.hit && Math.abs(o.x - px) < 34 && pBot > oTop + 8 && pTop < oBot - 6) {
-      o.hit = true;
-      if (burstT > 0) { flash("⚡ 极速爆发，撞碎它！"); coins += 2; }
-      else if (shield) { shield = false; flash("🛡️ 绝对防御挡下了一次撞击！"); }
-      else { stamina -= 18; shake = 0.35; flash("💥 撞上了！耐力 -18"); beep(160,0.25,"sawtooth",0.06); }
+      o.hit = true; hits++;
+      if (burstT > 0) { o.smashed = true; flash("⚡ 极速爆发，撞碎它！"); coins += 2; }
+      else if (skateT > 0 && !o.flying) { o.smashed = true; coins += 3; flash("🛼 轮滑鞋碾碎障碍！金币 +3"); beep(660,0.14,"triangle",0.07); }
+      else if (shield) { shield = false; combo = 0; flash("🛡️ 绝对防御挡下了一次撞击！"); }
+      else { stamina -= 18; shake = 0.35; combo = 0; flash("💥 撞上了！耐力 -18"); beep(160,0.25,"sawtooth",0.06); }
+    }
+    // 擦身而过：贴着障碍边缘通过算连击
+    if (!o.hit && !o.passed && o.x < px - 36) {
+      o.passed = true;
+      const gap = o.flying ? pTop - oBot : oTop - pBot;
+      if (gap >= 0 && gap < 48) {
+        combo++; comboT = 6;
+        if (combo > bestCombo) bestCombo = combo;
+        coins += hatT > 0 ? 2 : 1;
+        beep(740 + combo * 60, 0.1, "triangle", 0.05);
+        if (combo % 5 === 0) { stamina = Math.min(maxStamina(), stamina + 4); flash("🔥 擦身连击 x" + combo + "！耐力 +4"); }
+        else if (combo >= 3) flash("🔥 擦身而过，连击 x" + combo + "！");
+      }
     }
   });
   // 道具
@@ -200,6 +237,8 @@ function update(dt) {
       if (it.emoji === "🧲") { magnetT = 8; flash("🧲 魔法磁铁，金币都过来！"); }
       if (it.emoji === "🛡️") { shield = true; flash("🛡️ 绝对防御已就绪"); }
       if (it.emoji === "⚡") { burstT = 3.2; flash("⚡ 极速爆发！"); }
+      if (it.emoji === "🛼") { skateT = 5; flash("🛼 轮滑鞋！加速并碾碎地面障碍"); }
+      if (it.emoji === "🎅") { hatT = 10; flash("🎅 圣诞帽！金币双倍 10 秒"); }
     }
   });
   // 金币
@@ -210,7 +249,7 @@ function update(dt) {
       c.x += (px - c.x) * dt * 6;
       c.y += ((player.y - 34) - c.y) * dt * 6;
     }
-    if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins++; beep(1180,0.07,"sine",0.03); }
+    if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins += hatT > 0 ? 2 : 1; beep(1180,0.07,"sine",0.03); }
   });
 
   if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
@@ -222,11 +261,12 @@ function updateHud() {
   $("hud-coins").textContent = coins;
   $("hud-best").textContent = save.best;
   $("stamina-fill").style.width = Math.max(0, (stamina / maxStamina()) * 100) + "%";
-  $("buffs").textContent = (shield ? "🛡️" : "") + (magnetT > 0 ? "🧲" : "") + (burstT > 0 ? "⚡" : "");
+  $("buffs").textContent = (shield ? "🛡️" : "") + (magnetT > 0 ? "🧲" : "") + (burstT > 0 ? "⚡" : "") +
+    (skateT > 0 ? "🛼" : "") + (hatT > 0 ? "🎅" : "") + (combo >= 2 ? "🔥x" + combo : "");
 }
 
 function draw() {
-  ctx.clearRect(0, 0, W, H);
+  if (typeof skyGradient === "function") { skyGradient(ctx, dist, W, H); if (dist > 1400 && dist < 3300) aurora(ctx, performance.now() / 1000, W, auroraAlpha(dist)); } else ctx.clearRect(0, 0, W, H);
   ctx.save();
   if (shake > 0) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
   // 月亮与远山
@@ -259,6 +299,20 @@ function draw() {
   items.forEach((it) => ctx.fillText(it.emoji, it.x - 17, it.y + 12));
   // 障碍
   obstacles.forEach((o) => {
+    if (o.smashed) return;
+    if (o.snowball) {
+      ctx.save();
+      ctx.translate(o.x, GROUND - 30);
+      ctx.fillStyle = "#f4f9ff"; ctx.strokeStyle = "#b9d4ea"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.rotate(o.spin);
+      ctx.fillStyle = "#cfe3f5";
+      [[-14, -8], [12, -16], [16, 12], [-10, 16]].forEach(([dx, dy]) => {
+        ctx.beginPath(); ctx.arc(dx, dy, 5, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+      return;
+    }
     ctx.font = (o.flying ? 38 : 54) + "px serif";
     ctx.fillText(o.emoji, o.x - 24, o.y);
   });
@@ -270,6 +324,8 @@ function draw() {
   ctx.stroke();
   ctx.font = "52px serif";
   ctx.fillText(player.ducking ? "🧎‍♀️" : "🏃‍♀️", player.x - 26, player.y - bob);
+  if (skateT > 0) { ctx.font = "26px serif"; ctx.fillText("🛼", player.x - 8, player.y - bob + 8); }
+  if (hatT > 0) { ctx.font = "28px serif"; ctx.fillText("🎅", player.x - 24, player.y - bob - 52); }
   if (shield) {
     ctx.strokeStyle = "rgba(90,169,230,.85)"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
@@ -329,3 +385,4 @@ UPGRADES.forEach((u) => {
 
 document.addEventListener("visibilitychange", () => { if (document.hidden && running && !paused) togglePause(); });
 reset(); updateHud(); renderUpgrades(); draw();
+if (typeof renderAchievements === "function") renderAchievements(document.getElementById("achievements"));

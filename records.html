@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>战绩 · 爱丽丝的圣诞马拉松</title>
+<meta name="theme-color" content="#0a1626">
+<meta name="description" content="爱丽丝的圣诞马拉松本地战绩：最佳距离、里程积分、升级等级与奖牌进度。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏆</text></svg>">
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --ink: #eef4fb; --muted: #b9cadd; --faint: #7e97b3;
+    --panel: #10233a; --panel-2: #1d3350; --line: #33506f;
+    --gold: #ffd94d; --mint: #a8e6b0; --red: #ff6b6b;
+  }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background:
+      radial-gradient(900px 420px at 50% -120px, rgba(168, 230, 176, .14), transparent 60%),
+      radial-gradient(700px 380px at 85% 0, rgba(255, 107, 107, .10), transparent 60%),
+      linear-gradient(180deg, #0a1626 0%, #12263f 60%, #1a3350 100%);
+    color: var(--ink);
+    min-height: 100vh; min-height: 100dvh;
+  }
+  ::selection { background: rgba(255, 217, 77, .35); }
+  .wrap {
+    max-width: 760px; margin: 0 auto; text-align: center;
+    padding: 18px 16px calc(40px + env(safe-area-inset-bottom));
+  }
+  .garland { display: flex; justify-content: space-between; max-width: 640px; margin: 0 auto 10px; padding: 0 6px; position: relative; }
+  .garland::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 14px;
+    border-top: 2px solid rgba(168, 230, 176, .45); border-radius: 50%; pointer-events: none;
+  }
+  .garland i { width: 11px; height: 11px; border-radius: 50%; margin-top: 9px; animation: twinkle 1.6s ease-in-out infinite alternate; }
+  .garland i:nth-child(4n+1) { background: var(--red);  box-shadow: 0 0 12px var(--red); }
+  .garland i:nth-child(4n+2) { background: var(--gold); box-shadow: 0 0 12px var(--gold); animation-delay: .4s; }
+  .garland i:nth-child(4n+3) { background: #5aa9e6;     box-shadow: 0 0 12px #5aa9e6; animation-delay: .8s; }
+  .garland i:nth-child(4n)   { background: var(--mint); box-shadow: 0 0 12px var(--mint); animation-delay: 1.2s; }
+  @keyframes twinkle { from { opacity: .45; transform: scale(.85); } to { opacity: 1; transform: scale(1.12); } }
+
+  h1 { font-size: clamp(23px, 5.4vw, 32px); margin: 0 0 6px; letter-spacing: 1px; text-shadow: 0 2px 18px rgba(255, 217, 77, .25); }
+  h1 .accent { color: var(--gold); }
+  .sub { color: var(--muted); margin: 0 0 22px; line-height: 1.6; font-size: clamp(14px, 3.6vw, 16px); }
+
+  .card {
+    background: linear-gradient(180deg, rgba(29, 51, 80, .85), rgba(16, 35, 58, .9));
+    border: 1px solid var(--line); border-radius: 20px;
+    padding: 22px 20px; margin-bottom: 16px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, .4);
+  }
+  .card h2 { margin: 0 0 14px; font-size: 18px; text-align: left; }
+  .best-num { font-size: clamp(52px, 14vw, 84px); font-weight: 800; line-height: 1.05; color: var(--gold); font-variant-numeric: tabular-nums; text-shadow: 0 4px 24px rgba(255, 217, 77, .35); }
+  .best-num small { font-size: .38em; color: var(--muted); font-weight: 600; }
+  .best-label { color: var(--muted); margin-top: 4px; }
+  .medal-now { margin-top: 12px; font-size: 17px; font-weight: 700; color: var(--mint); }
+  .stats-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+  .stat {
+    background: rgba(16, 35, 58, .75); border: 1px solid var(--line);
+    border-radius: 14px; padding: 10px 20px; min-width: 140px;
+  }
+  .stat .v { font-size: 24px; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .stat .k { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  /* 奖牌进度 */
+  .track { position: relative; height: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; margin: 34px 8px 8px; box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+  .track-fill {
+    height: 100%; width: 0; border-radius: 999px;
+    background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
+    box-shadow: 0 0 12px rgba(168, 230, 176, .55);
+    transition: width .8s ease;
+  }
+  .marker { position: absolute; top: 50%; transform: translate(-50%, -50%); text-align: center; }
+  .marker .dot {
+    width: 26px; height: 26px; margin: 0 auto; border-radius: 50%;
+    background: var(--panel-2); border: 2px solid var(--line);
+    display: flex; align-items: center; justify-content: center; font-size: 14px;
+    filter: grayscale(1); opacity: .55;
+  }
+  .marker.done .dot { filter: none; opacity: 1; border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 217, 77, .6); background: #2a3f1e; }
+  .marker .cap { position: absolute; left: 50%; transform: translateX(-50%); top: -30px; white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .marker.done .cap { color: var(--gold); font-weight: 700; }
+  .next-hint { color: var(--muted); margin: 14px 0 2px; line-height: 1.7; }
+  .next-hint strong { color: var(--gold); }
+
+  /* 升级 */
+  .upgrade-grid { display: flex; gap: 12px; flex-wrap: wrap; }
+  .upgrade-card {
+    flex: 1 1 180px; text-align: left;
+    background: linear-gradient(180deg, #16304f, var(--panel));
+    border: 2px solid var(--line); border-radius: 16px; padding: 16px;
+  }
+  .upgrade-card.affordable { border-color: var(--gold); }
+  .upgrade-card .name { font-size: 17px; font-weight: 800; }
+  .upgrade-card .lv { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .pips { margin: 10px 0; letter-spacing: 3px; font-size: 13px; color: var(--mint); word-break: break-all; }
+  .pips .off { color: var(--line); }
+  .upgrade-card .effect { color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .upgrade-card .effect strong { color: var(--ink); }
+  .upgrade-card .cost { margin-top: 8px; font-size: 13px; color: var(--faint); }
+  .upgrade-card.affordable .cost { color: var(--mint); font-weight: 700; }
+
+  .empty { color: var(--muted); line-height: 1.9; font-size: 16px; padding: 8px 0 4px; }
+  .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+  .btn {
+    display: inline-block; padding: 14px 28px; font-size: 17px; font-weight: 700;
+    border: none; border-radius: 14px; cursor: pointer; text-decoration: none;
+    background: linear-gradient(180deg, #c2f2c9, var(--mint)); color: #12331a;
+    box-shadow: 0 4px 0 #5da868, 0 10px 20px rgba(0,0,0,.35);
+    transition: transform .08s ease, box-shadow .08s ease, filter .15s ease;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    font-family: inherit;
+  }
+  .btn:hover { filter: brightness(1.05); }
+  .btn:active { transform: translateY(3px) scale(.98); box-shadow: 0 1px 0 #5da868, 0 4px 10px rgba(0,0,0,.35); }
+  .btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .btn.gold { background: linear-gradient(180deg, #ffe9a3, #ffd97a); color: #4a3400; box-shadow: 0 4px 0 #c79a2e, 0 10px 20px rgba(0,0,0,.35); }
+  .btn.gold:active { box-shadow: 0 1px 0 #c79a2e, 0 4px 10px rgba(0,0,0,.35); }
+  footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
+  @media (max-width: 560px) {
+    .wrap { padding: 12px 10px calc(32px + env(safe-area-inset-bottom)); }
+    .garland i { width: 9px; height: 9px; }
+    .stat { min-width: 120px; padding: 10px 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .garland i { animation: none; }
+    .track-fill, .btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="garland" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <h1>🏆 爱丽丝的<span class="accent">圣诞马拉松</span> · 战绩</h1>
+  <p class="sub">这是保存在这台设备上的本地战绩，换设备不会同步哦。</p>
+
+  <section class="card" id="best-card">
+    <div class="best-num"><span id="best">0</span><small> 米</small></div>
+    <div class="best-label">最佳距离（单次最远）</div>
+    <div class="medal-now" id="medal-now"></div>
+    <div class="stats-row">
+      <div class="stat"><div class="v" id="points">0</div><div class="k">里程积分</div></div>
+      <div class="stat"><div class="v" id="total-lv">0</div><div class="k">升级总等级</div></div>
+      <div class="stat"><div class="v" id="finish-pct">0%</div><div class="k">全程完成度</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>🎖️ 奖牌进度</h2>
+    <div class="track" id="track"><div class="track-fill" id="track-fill"></div></div>
+    <p class="next-hint" id="next-hint"></p>
+  </section>
+
+  <section class="card">
+    <h2>⬆️ 升级等级</h2>
+    <div class="upgrade-grid" id="upgrade-grid"></div>
+  </section>
+
+  <div class="actions">
+    <a class="btn" href="./">🏃‍♀️ 回到游戏继续跑</a>
+    <button class="btn gold" id="share-btn" type="button">复制战绩，去群里晒</button>
+  </div>
+
+  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱，4219 米即全程马拉松完赛。— Ir1s</footer>
+</main>
+
+<script>
+"use strict";
+// 本地战绩页：只读 localStorage 的 arisu-marathon 存档，不写任何数据。
+var MEDALS = [
+  { dist: 1000, icon: "🎖️", name: "千米里程碑" },
+  { dist: 2000, icon: "🥉", name: "铜牌" },
+  { dist: 3000, icon: "🥈", name: "银牌" },
+  { dist: 4219, icon: "🥇", name: "全程完赛" }
+];
+var UPGRADES = [
+  { key: "stamina", name: "💪 耐力", effect: function (lv) { return "耐力上限 <strong>" + (100 + lv * 15) + "</strong>（每级 +15）"; } },
+  { key: "speed",   name: "👟 速度", effect: function (lv) { return "起步速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18）"; } },
+  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具出现率 <strong>" + Math.round((0.16 + lv * 0.035) * 100) + "%</strong>（每级 +3.5%）"; } }
+];
+function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; }
+function upgradeCost(lv) { return 30 + lv * 35; }
+
+var save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
+try {
+  var raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
+  save.best = num(raw.best);
+  save.points = num(raw.points);
+  if (raw.up) UPGRADES.forEach(function (u) { save.up[u.key] = num(raw.up[u.key]); });
+} catch (e) {}
+
+var best = save.best;
+var totalLv = UPGRADES.reduce(function (s, u) { return s + save.up[u.key]; }, 0);
+var currentMedal = null, nextMedal = null;
+MEDALS.forEach(function (m) {
+  if (best >= m.dist) currentMedal = m;
+  else if (!nextMedal) nextMedal = m;
+});
+
+document.getElementById("best").textContent = best;
+document.getElementById("points").textContent = save.points;
+document.getElementById("total-lv").textContent = totalLv;
+document.getElementById("finish-pct").textContent = Math.min(100, Math.floor(best / 4219 * 100)) + "%";
+document.getElementById("medal-now").textContent =
+  best >= 4219 ? "🥇 已完赛全程马拉松，传说中的冒险者！"
+  : currentMedal ? currentMedal.icon + " 当前奖牌：" + currentMedal.name
+  : best > 0 ? "还没有奖牌，1000 米拿第一块 🎖️"
+  : "还没有战绩，去跑第一趟吧！";
+
+// 奖牌进度条（按距离比例定位标记）
+var track = document.getElementById("track");
+requestAnimationFrame(function () {
+  document.getElementById("track-fill").style.width = Math.min(100, best / 4219 * 100) + "%";
+});
+MEDALS.forEach(function (m) {
+  var el = document.createElement("div");
+  el.className = "marker" + (best >= m.dist ? " done" : "");
+  el.style.left = (m.dist / 4219 * 100) + "%";
+  el.innerHTML = '<span class="cap">' + m.dist + 'm</span><span class="dot">' + m.icon + "</span>";
+  el.title = m.name + "（" + m.dist + " 米）" + (best >= m.dist ? "，已达成" : "，还差 " + (m.dist - best) + " 米");
+  track.appendChild(el);
+});
+document.getElementById("next-hint").innerHTML =
+  best >= 4219 ? "全程 <strong>4219 米</strong>已完赛，接下来就是刷新自己的纪录了。"
+  : nextMedal ? "下一块奖牌 " + nextMedal.icon + " <strong>" + nextMedal.name + "</strong>（" + nextMedal.dist +
+      " 米），还差 <strong>" + (nextMedal.dist - best) + " 米</strong>。加油，冒险者！"
+  : "";
+
+// 升级卡片
+var grid = document.getElementById("upgrade-grid");
+UPGRADES.forEach(function (u) {
+  var lv = save.up[u.key], cost = upgradeCost(lv);
+  var affordable = save.points >= cost;
+  var pips = "";
+  for (var i = 0; i < Math.max(lv, 5); i++) pips += i < lv ? "●" : '<span class="off">○</span>';
+  var card = document.createElement("div");
+  card.className = "upgrade-card" + (affordable ? " affordable" : "");
+  card.innerHTML =
+    '<div class="name">' + u.name + ' <span class="lv">Lv.' + lv + "</span></div>" +
+    '<div class="pips">' + pips + "</div>" +
+    '<div class="effect">' + u.effect(lv) + "</div>" +
+    '<div class="cost">下一级 ' + cost + " 分" + (affordable ? "，积分够了，回游戏升级吧！" : "（还差 " + (cost - save.points) + " 分）") + "</div>";
+  grid.appendChild(card);
+});
+
+// 复制战绩文案
+document.getElementById("share-btn").addEventListener("click", function () {
+  var btn = this;
+  var medalText = best >= 4219 ? "，全程完赛🥇" : currentMedal ? "，拿到" + currentMedal.icon + currentMedal.name : "";
+  var text = "🎄 我在爱丽丝的圣诞马拉松最佳跑了 " + best + " 米" + medalText +
+    "，升级总等级 Lv." + totalLv + "！你能跑多远？\n" +
+    location.href.replace(/records\.html.*$/, "");
+  function done(ok) { btn.textContent = ok ? "已复制，去群里晒吧！" : "复制失败，长按战绩手动复制"; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+  } else done(false);
+});
+</script>
+</body>
+</html>

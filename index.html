@@ -4,13 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>爱丽丝的圣诞马拉松</title>
+<meta name="theme-color" content="#0a1626">
 <meta name="description" content="圣诞马拉松跑酷：耐力、道具、里程碑宝箱，跑完 4219 米就是全程马拉松！">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎄</text></svg>">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main class="wrap">
-  <h1>🎄 爱丽丝的圣诞马拉松 🏃‍♀️</h1>
+  <div class="garland" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <h1>🎄 爱丽丝的<span class="title-accent">圣诞马拉松</span> 🏃‍♀️</h1>
   <p class="sub">撞障碍扣耐力，耐力归零就结束。跑满 <strong>4219 米</strong> 就是全程马拉松！</p>
 
   <div class="hud">
@@ -28,7 +31,7 @@
     <canvas id="game" width="900" height="360"></canvas>
     <div id="overlay" class="overlay">
       <h2 id="overlay-title">准备好了吗，冒险者？</h2>
-      <p id="overlay-text">空格 / 点按跳跃（可二段跳），↓ / 下滑躲避飞鸟。<br>🥤回耐力 🧲吸金币 🛡️挡一次撞击 ⚡极速爆发</p>
+      <p id="overlay-text"><kbd>空格</kbd> / 点按跳跃（可二段跳），<kbd>↓</kbd> / 下滑躲避飞鸟，<kbd>P</kbd> 暂停。<br>🥤回耐力 🧲吸金币 🛡️挡一次撞击 ⚡极速爆发</p>
       <button id="start-btn" type="button">开始跑！</button>
       <button id="share-btn" type="button" hidden>复制成绩，去群里晒</button>
     </div>
@@ -51,8 +54,13 @@
     <p class="medals" id="medals"></p>
   </section>
 
-  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱。成绩保存在这台设备上。— Ir1s</footer>
+  <section class="achievements-wrap"><h2>🏆 成就墙</h2><div id="achievements"></div></section>
+  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱。成绩保存在这台设备上。— Ir1s · <a href="records.html" style="color:#a8e6b0">🏆 我的战绩</a></footer>
 </main>
+<script src="achievements.js"></script>
+<script src="music.js"></script>
+<script src="theme.js"></script>
 <script src="app.js"></script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{});}</script>
 </body>
 </html>
