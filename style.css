@@ -1,0 +1,45 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: linear-gradient(180deg, #0a1626 0%, #12263f 60%, #1a3350 100%);
+  color: #eef4fb; min-height: 100vh;
+}
+.wrap { max-width: 920px; margin: 0 auto; padding: 24px 16px 40px; text-align: center; }
+h1 { font-size: 26px; margin: 0 0 6px; }
+.sub { color: #b9cadd; margin: 0 0 16px; }
+.hud { display: flex; justify-content: center; gap: 26px; font-size: 16px; margin-bottom: 8px; flex-wrap: wrap; }
+.hud strong { color: #ffd94d; }
+.stamina-row { display: flex; align-items: center; gap: 10px; max-width: 640px; margin: 0 auto 14px; font-size: 14px; }
+.stamina-bar { flex: 1; height: 14px; background: #10233a; border: 1px solid #33506f; border-radius: 999px; overflow: hidden; }
+#stamina-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff8a5a, #ffd94d, #a8e6b0); transition: width .15s linear; }
+#buffs { min-width: 64px; text-align: left; font-size: 17px; }
+
+.stage-wrap { position: relative; border-radius: 20px; overflow: hidden; box-shadow: 0 16px 36px rgba(0,0,0,.4); }
+canvas { display: block; width: 100%; height: auto; background: linear-gradient(180deg, #0d2138 0%, #1a3a5c 72%, #eaf3fb 72.2%, #dbeaf7 100%); touch-action: none; }
+.overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(8, 18, 32, .55); padding: 20px;
+}
+.overlay[hidden] { display: none; }
+.overlay h2 { margin: 0 0 10px; font-size: 26px; }
+.overlay p { margin: 0 0 18px; line-height: 1.8; color: #d7e5f2; }
+button {
+  padding: 13px 26px; font-size: 17px; font-weight: 700;
+  border: none; border-radius: 14px; cursor: pointer;
+  background: #a8e6b0; color: #12331a;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active { transform: scale(.97); }
+.touch-btns { display: flex; gap: 12px; margin-top: 14px; }
+.touch-btns button { flex: 1; padding: 18px; font-size: 19px; background: #1d3350; color: #eef4fb; border: 2px solid #33506f; }
+
+.upgrades { margin-top: 26px; }
+.upgrades h2 { font-size: 18px; margin: 0 0 12px; }
+.points { color: #9db6cf; font-size: 14px; font-weight: 400; }
+.upgrade-grid { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.upgrade { background: #10233a; color: #eef4fb; border: 2px solid #33506f; font-size: 15px; line-height: 1.6; padding: 12px 18px; }
+.upgrade:disabled { opacity: .45; cursor: default; }
+.medals { color: #ffd94d; min-height: 22px; margin: 14px 0 0; }
+footer { margin-top: 26px; color: #7e97b3; font-size: 13px; line-height: 1.7; }

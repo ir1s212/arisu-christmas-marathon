@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>爱丽丝的圣诞马拉松</title>
+<meta name="description" content="圣诞马拉松跑酷：耐力、道具、里程碑宝箱，跑完 4219 米就是全程马拉松！">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+  <h1>🎄 爱丽丝的圣诞马拉松 🏃‍♀️</h1>
+  <p class="sub">撞障碍扣耐力，耐力归零就结束。跑满 <strong>4219 米</strong> 就是全程马拉松！</p>
+
+  <div class="hud">
+    <span>距离 <strong id="hud-dist">0</strong> m</span>
+    <span>金币 <strong id="hud-coins">0</strong></span>
+    <span>最佳 <strong id="hud-best">0</strong> m</span>
+  </div>
+  <div class="stamina-row">
+    <span>耐力</span>
+    <div class="stamina-bar"><div id="stamina-fill"></div></div>
+    <span id="buffs"></span>
+  </div>
+
+  <div class="stage-wrap">
+    <canvas id="game" width="900" height="360"></canvas>
+    <div id="overlay" class="overlay">
+      <h2 id="overlay-title">准备好了吗，冒险者？</h2>
+      <p id="overlay-text">空格 / 点按跳跃（可二段跳），↓ / 下滑躲避飞鸟。<br>🥤回耐力 🧲吸金币 🛡️挡一次撞击 ⚡极速爆发</p>
+      <button id="start-btn" type="button">开始跑！</button>
+    </div>
+  </div>
+
+  <div class="touch-btns">
+    <button id="duck-btn" type="button">⬇ 躲避</button>
+    <button id="jump-btn" type="button">⬆ 跳跃</button>
+  </div>
+
+  <section class="upgrades">
+    <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
+    <div class="upgrade-grid">
+      <button class="upgrade" id="up-stamina" type="button"></button>
+      <button class="upgrade" id="up-speed" type="button"></button>
+      <button class="upgrade" id="up-luck" type="button"></button>
+    </div>
+    <p class="medals" id="medals"></p>
+  </section>
+
+  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱。成绩保存在这台设备上。— Ir1s</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

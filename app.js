@@ -1,0 +1,277 @@
+"use strict";
+// 爱丽丝的圣诞马拉松：跑酷 + 耐力 + 道具 + 里程碑宝箱 + 积分升级，零依赖。
+const $ = (id) => document.getElementById(id);
+const canvas = $("game"), ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height, GROUND = H * 0.72;
+
+// ---- 存档：最佳成绩 / 里程积分 / 升级等级 ----
+let save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
+try { save = Object.assign(save, JSON.parse(localStorage.getItem("arisu-marathon") || "{}")); } catch (e) {}
+function persist() { try { localStorage.setItem("arisu-marathon", JSON.stringify(save)); } catch (e) {} }
+
+// ---- 游戏状态 ----
+let running = false, lastTs = 0;
+let dist, coins, stamina, speed, player, obstacles, items, coinList, spawnT, itemT, coinT;
+let shield, magnetT, burstT, milestonesHit, shake, flashText, flashT;
+const MILESTONES = [1000, 2000, 3000, 4219];
+
+function maxStamina() { return 100 + save.up.stamina * 15; }
+function baseSpeed() { return 330 + save.up.speed * 18; }
+function itemChance() { return 0.16 + save.up.luck * 0.035; }
+
+function reset() {
+  dist = 0; coins = 0; stamina = maxStamina(); speed = baseSpeed();
+  player = { x: 130, y: GROUND, vy: 0, jumps: 0, ducking: false, runPhase: 0 };
+  obstacles = []; items = []; coinList = [];
+  spawnT = 0.9; itemT = 3.5; coinT = 1.2;
+  shield = false; magnetT = 0; burstT = 0;
+  milestonesHit = new Set(); shake = 0; flashText = ""; flashT = 0;
+}
+
+function jump() {
+  if (!running) return;
+  if (player.jumps < 2) { player.vy = player.jumps === 0 ? -880 : -760; player.jumps++; player.ducking = false; }
+}
+function setDuck(v) { if (running) player.ducking = v && player.y >= GROUND - 1; }
+
+addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); running ? jump() : start(); }
+  if (e.code === "ArrowDown") { e.preventDefault(); setDuck(true); }
+});
+addEventListener("keyup", (e) => { if (e.code === "ArrowDown") setDuck(false); });
+canvas.addEventListener("pointerdown", (e) => { if (running) jump(); });
+let touchY = null;
+canvas.addEventListener("touchstart", (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+canvas.addEventListener("touchmove", (e) => {
+  if (touchY !== null && e.touches[0].clientY - touchY > 36) { setDuck(true); setTimeout(() => setDuck(false), 420); touchY = null; }
+}, { passive: true });
+$("jump-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); running ? jump() : start(); });
+$("duck-btn").addEventListener("pointerdown", (e) => { e.preventDefault(); setDuck(true); });
+$("duck-btn").addEventListener("pointerup", () => setDuck(false));
+$("start-btn").addEventListener("click", start);
+
+function start() {
+  reset(); running = true; lastTs = performance.now();
+  $("overlay").hidden = true;
+  requestAnimationFrame(loop);
+}
+
+function gameOver() {
+  running = false;
+  const d = Math.floor(dist);
+  const earned = Math.floor(d / 50) + coins;
+  save.points += earned;
+  const isBest = d > save.best;
+  if (isBest) save.best = d;
+  persist(); renderUpgrades();
+  const medal = d >= 4219 ? "🥇 全程马拉松完赛！传说中的冒险者！"
+    : d >= 3000 ? "🥈 银牌！离完赛只差一点点。"
+    : d >= 2000 ? "🥉 铜牌！很了不起的距离。"
+    : d >= 1000 ? "🎖️ 千米里程碑达成！"
+    : "爱丽丝在终点等你，下次跑远一点。";
+  $("overlay-title").textContent = "🏁 本次 " + d + " 米" + (isBest ? "（新纪录！）" : "");
+  $("overlay-text").innerHTML = medal + "<br>金币 " + coins + " 枚，获得里程积分 " + earned +
+    " 分（现有 " + save.points + " 分）。<br>积分可以在下方升级耐力 / 速度 / 幸运。";
+  $("start-btn").textContent = "再跑一次！";
+  $("overlay").hidden = false;
+}
+
+function spawnObstacle() {
+  const flying = Math.random() < 0.28;
+  const kinds = flying ? ["🦉", "🦇"] : ["🎄", "🧊", "⛄", "🪨"];
+  obstacles.push({
+    x: W + 50, emoji: kinds[Math.floor(Math.random() * kinds.length)],
+    flying, w: 44, h: flying ? 36 : 58,
+    y: flying ? GROUND - 78 : GROUND,
+  });
+}
+function spawnItem() {
+  const pool = ["🥤", "🥤", "🧲", "🛡️", "⚡"];
+  items.push({ x: W + 50, y: GROUND - 46 - Math.random() * 90, emoji: pool[Math.floor(Math.random() * pool.length)] });
+}
+function spawnCoins() {
+  const n = 4 + Math.floor(Math.random() * 4), y = GROUND - 40 - Math.random() * 110;
+  for (let i = 0; i < n; i++) coinList.push({ x: W + 50 + i * 42, y });
+}
+
+function flash(text) { flashText = text; flashT = 1.6; }
+
+function loop(ts) {
+  if (!running) return;
+  const dt = Math.min((ts - lastTs) / 1000, 0.05); lastTs = ts;
+  update(dt); draw();
+  if (running) requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  const curSpeed = speed * (burstT > 0 ? 1.55 : 1);
+  dist += (curSpeed * dt) / 14; // 像素换算成米
+  speed += dt * 4.2; // 越跑越快
+  stamina -= dt * (1.05 + dist / 2600);
+  if (magnetT > 0) magnetT -= dt;
+  if (burstT > 0) burstT -= dt;
+  if (flashT > 0) flashT -= dt;
+  if (shake > 0) shake -= dt;
+
+  // 里程碑宝箱
+  MILESTONES.forEach((m) => {
+    if (dist >= m && !milestonesHit.has(m)) {
+      milestonesHit.add(m);
+      stamina = Math.min(maxStamina(), stamina + 22);
+      coins += 10;
+      flash("🎁 " + m + " 米里程碑宝箱！耐力 +22，金币 +10");
+    }
+  });
+
+  // 玩家物理
+  player.vy += 2400 * dt;
+  player.y += player.vy * dt;
+  if (player.y >= GROUND) { player.y = GROUND; player.vy = 0; player.jumps = 0; }
+  player.runPhase += dt * (curSpeed / 34);
+
+  // 生成
+  spawnT -= dt;
+  if (spawnT <= 0) { spawnObstacle(); spawnT = Math.max(0.62, 1.35 - dist / 4200) * (0.8 + Math.random() * 0.55); }
+  itemT -= dt;
+  if (itemT <= 0) { if (Math.random() < itemChance() * 4) spawnItem(); itemT = 2.6; }
+  coinT -= dt;
+  if (coinT <= 0) { spawnCoins(); coinT = 2.2 + Math.random() * 2; }
+
+  const px = player.x, pTop = player.y - (player.ducking ? 34 : 62), pBot = player.y;
+  // 障碍
+  obstacles = obstacles.filter((o) => o.x > -70);
+  obstacles.forEach((o) => {
+    o.x -= curSpeed * dt;
+    const oTop = o.y - o.h, oBot = o.y;
+    if (!o.hit && Math.abs(o.x - px) < 34 && pBot > oTop + 8 && pTop < oBot - 6) {
+      o.hit = true;
+      if (burstT > 0) { flash("⚡ 极速爆发，撞碎它！"); coins += 2; }
+      else if (shield) { shield = false; flash("🛡️ 绝对防御挡下了一次撞击！"); }
+      else { stamina -= 18; shake = 0.35; flash("💥 撞上了！耐力 -18"); }
+    }
+  });
+  // 道具
+  items = items.filter((it) => it.x > -60 && !it.got);
+  items.forEach((it) => {
+    it.x -= curSpeed * dt;
+    if (Math.abs(it.x - px) < 42 && Math.abs(it.y - (player.y - 34)) < 58) {
+      it.got = true;
+      if (it.emoji === "🥤") { stamina = Math.min(maxStamina(), stamina + 26); flash("🥤 能量饮料，耐力 +26"); }
+      if (it.emoji === "🧲") { magnetT = 8; flash("🧲 魔法磁铁，金币都过来！"); }
+      if (it.emoji === "🛡️") { shield = true; flash("🛡️ 绝对防御已就绪"); }
+      if (it.emoji === "⚡") { burstT = 3.2; flash("⚡ 极速爆发！"); }
+    }
+  });
+  // 金币
+  coinList = coinList.filter((c) => c.x > -50 && !c.got);
+  coinList.forEach((c) => {
+    c.x -= curSpeed * dt;
+    if (magnetT > 0 && Math.abs(c.x - px) < 260) {
+      c.x += (px - c.x) * dt * 6;
+      c.y += ((player.y - 34) - c.y) * dt * 6;
+    }
+    if (Math.abs(c.x - px) < 40 && Math.abs(c.y - (player.y - 34)) < 56) { c.got = true; coins++; }
+  });
+
+  if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
+  updateHud();
+}
+
+function updateHud() {
+  $("hud-dist").textContent = Math.floor(dist);
+  $("hud-coins").textContent = coins;
+  $("hud-best").textContent = save.best;
+  $("stamina-fill").style.width = Math.max(0, (stamina / maxStamina()) * 100) + "%";
+  $("buffs").textContent = (shield ? "🛡️" : "") + (magnetT > 0 ? "🧲" : "") + (burstT > 0 ? "⚡" : "");
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
+  // 月亮与远山
+  ctx.font = "40px serif"; ctx.fillText("🌕", W - 90, 58);
+  ctx.font = "30px serif";
+  for (let i = 0; i < 7; i++) {
+    const x = ((i * 190 - (dist * 6) % 190) + W) % (W + 60) - 30;
+    ctx.fillText("🎄", x, GROUND - 6);
+  }
+  // 跑道
+  ctx.fillStyle = "rgba(255,255,255,.75)";
+  for (let i = 0; i < 12; i++) {
+    const x = ((i * 110 - (dist * 14) % 110) + W) % (W + 60) - 30;
+    ctx.fillRect(x, GROUND + 16, 52, 5);
+  }
+  // 里程碑牌
+  MILESTONES.forEach((m) => {
+    const ahead = (m - dist) * 14;
+    if (ahead > -80 && ahead < W) {
+      ctx.font = "34px serif"; ctx.fillText("🏁", player.x + ahead, GROUND - 4);
+      ctx.fillStyle = "#123"; ctx.font = "bold 15px sans-serif";
+      ctx.fillText(m + "m", player.x + ahead - 8, GROUND - 46);
+      ctx.fillStyle = "rgba(255,255,255,.75)";
+    }
+  });
+  // 金币与道具
+  ctx.font = "26px serif";
+  coinList.forEach((c) => ctx.fillText("🪙", c.x - 13, c.y + 9));
+  ctx.font = "34px serif";
+  items.forEach((it) => ctx.fillText(it.emoji, it.x - 17, it.y + 12));
+  // 障碍
+  obstacles.forEach((o) => {
+    ctx.font = (o.flying ? 38 : 54) + "px serif";
+    ctx.fillText(o.emoji, o.x - 24, o.y);
+  });
+  // 玩家：光环 + 跑者
+  const bob = player.y >= GROUND && !player.ducking ? Math.abs(Math.sin(player.runPhase)) * 7 : 0;
+  ctx.strokeStyle = "#a8e6b0"; ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(player.x, player.y - 76 - bob, 17, 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = "52px serif";
+  ctx.fillText(player.ducking ? "🧎‍♀️" : "🏃‍♀️", player.x - 26, player.y - bob);
+  if (shield) {
+    ctx.strokeStyle = "rgba(90,169,230,.85)"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  if (flashT > 0) {
+    ctx.fillStyle = "rgba(8,18,32,.55)";
+    ctx.fillRect(W / 2 - 270, 16, 540, 42);
+    ctx.fillStyle = "#ffd94d"; ctx.font = "bold 21px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(flashText, W / 2, 44);
+    ctx.textAlign = "left";
+  }
+}
+
+// ---- 升级面板 ----
+const UPGRADES = [
+  { key: "stamina", el: "up-stamina", name: "💪 耐力", desc: "上限 +15" },
+  { key: "speed", el: "up-speed", name: "👟 速度", desc: "起步更快" },
+  { key: "luck", el: "up-luck", name: "🍀 幸运", desc: "道具更常出现" },
+];
+function upgradeCost(lv) { return 30 + lv * 35; }
+function renderUpgrades() {
+  $("points").textContent = save.points;
+  $("hud-best").textContent = save.best;
+  UPGRADES.forEach((u) => {
+    const lv = save.up[u.key], cost = upgradeCost(lv);
+    const btn = $(u.el);
+    btn.innerHTML = u.name + " Lv." + lv + "<br>" + u.desc + " · " + cost + " 分";
+    btn.disabled = save.points < cost;
+  });
+  $("medals").textContent = save.best >= 4219 ? "🥇 已完赛全程马拉松，传说中的冒险者！"
+    : save.best >= 3000 ? "🥈 最佳成绩银牌，冲金牌吧。"
+    : save.best >= 2000 ? "🥉 最佳成绩铜牌。"
+    : save.best > 0 ? "最佳 " + save.best + " 米，2000 米拿铜牌。" : "";
+}
+UPGRADES.forEach((u) => {
+  $(u.el).addEventListener("click", () => {
+    const cost = upgradeCost(save.up[u.key]);
+    if (save.points < cost) return;
+    save.points -= cost; save.up[u.key]++;
+    persist(); renderUpgrades();
+  });
+});
+
+reset(); updateHud(); renderUpgrades(); draw();
