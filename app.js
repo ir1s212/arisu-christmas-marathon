@@ -320,8 +320,8 @@ function draw() {
   ctx.save();
   if (shake > 0 && !REDUCED_MOTION) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
   // 月亮与远山
-  ctx.font = "40px serif"; ctx.fillText("🌕", W - 90, 58);
-  ctx.font = "30px serif";
+  ctx.font = "40px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🌕", W - 90, 58);
+  ctx.font = "30px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
   for (let i = 0; i < 7; i++) {
     const x = ((i * 190 - (dist * 6) % 190) + W) % (W + 60) - 30;
     ctx.globalAlpha = 0.45; ctx.fillText("🌲", x, GROUND - 6); ctx.globalAlpha = 1;
@@ -336,16 +336,16 @@ function draw() {
   MILESTONES.forEach((m) => {
     const ahead = (m - dist) * 14;
     if (ahead > -80 && ahead < W) {
-      ctx.font = "34px serif"; ctx.fillText("🏁", player.x + ahead, GROUND - 4);
+      ctx.font = "34px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🏁", player.x + ahead, GROUND - 4);
       ctx.fillStyle = "#123"; const mfs = Math.min(36, Math.max(15, 15 * W / Math.max(320, canvas.clientWidth || W))); ctx.font = "bold " + mfs + "px sans-serif";
       ctx.fillText(m + "m", player.x + ahead - 8, GROUND - 46);
       ctx.fillStyle = "rgba(255,255,255,.75)";
     }
   });
   // 金币与道具
-  ctx.font = "26px serif";
+  ctx.font = "26px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
   coinList.forEach((c) => ctx.fillText("🪙", c.x - 13, c.y + 9));
-  ctx.font = "34px serif";
+  ctx.font = "34px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
   items.forEach((it) => ctx.fillText(it.emoji, it.x - 17, it.y + 12));
   // 障碍
   obstacles.forEach((o) => {
@@ -363,7 +363,7 @@ function draw() {
       ctx.restore();
       return;
     }
-    ctx.font = (o.flying ? 38 : 54) + "px serif";
+    ctx.font = (o.flying ? 38 : 54) + "px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
     ctx.fillText(o.emoji, o.x - 24, o.y);
   });
   // 玩家：光环 + 跑者
@@ -372,10 +372,10 @@ function draw() {
   ctx.beginPath();
   ctx.ellipse(player.x, player.y - 76 - bob, 17, 6, 0, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.font = "52px serif";
+  ctx.font = "52px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
   ctx.fillText(player.ducking ? "🧎‍♀️" : "🏃‍♀️", player.x - 26, player.y - bob);
-  if (skateT > 0) { ctx.font = "26px serif"; ctx.fillText("🛼", player.x - 8, player.y - bob + 8); }
-  if (hatT > 0) { ctx.font = "28px serif"; ctx.fillText("🎅", player.x - 24, player.y - bob - 52); }
+  if (skateT > 0) { ctx.font = "26px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🛼", player.x - 8, player.y - bob + 8); }
+  if (hatT > 0) { ctx.font = "28px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🎅", player.x - 24, player.y - bob - 52); }
   if (shield) {
     ctx.strokeStyle = "rgba(90,169,230,.85)"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
