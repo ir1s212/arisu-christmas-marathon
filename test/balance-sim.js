@@ -2,16 +2,19 @@
 /**
  * balance-sim.js — 圣诞马拉松耐力经济蒙特卡洛模拟（只读测试，不改游戏代码）
  *
- * 参数全部照抄 app.js（2026-12-26 Round2 修订版）：
+ * 参数全部照抄 app.js（2026-12-26 Round3 修订版）：
  *   耐力上限 100 + 15*耐力级（封顶10级）；起步速度 330 + 18*速度级（封顶8级）px/s，
  *   每秒 +4.2（3000m 后 +2.0），速度封顶 720；幸运封顶 5 级
  *   距离速率 = 当前速度 / 14 (m/s)；⚡爆发 1.55 倍速 3.2s 且撞击免疫
  *   耐力消耗 (1.15 + dist/1500) * (1 - min(0.2, 0.04*速度级)) /s，蹲伏 ×1.4（sim 按约 10% 时间蹲伏折算 ×1.035）；
- *   撞障碍 -18（🛡️挡一次并 +6，真撞无敌帧 0.7s 未建模）
+ *   无尽段（4219 后）额外 +(dist-4219)/3000（sim 只跑到 4219，不建模无尽）
+ *   撞障碍 -HIT_DAMAGE（🛡️挡一次并 +6，真撞无敌帧 0.7s 未建模）
  *   宝箱 500:+10耐/5币，1000/2000/3000:+15耐/10币，3600:+12耐/5币，4219:+30币
  *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<30 时保底池饮料 4/8
- *         正常池饮料 3/8，🥤 +18 耐力（溢出 2:1 转金币），连续 2 个道具无饮料则下一个强制饮料（保底压方差），
- *         🧲 8s 且每吸 10 币 +1 耐力，🛡️ 一次，⚡ 3.2s，计时道具重复延长 50%
+ *         正常池饮料 3/8，🥤 +DRINK_STAMINA 耐力（溢出 2:1 转金币）；
+ *         保底（T5）：连续 DRINK_PITY 次判定无饮料（生成门旱期判定也计数）后，
+ *         下一次判定绕过生成门必出站立高度饮料（拾取率按 0.95 建模，普通道具 0.75）；
+ *         🧲 8s 且每吸 6 币 +1 耐力（按枚数，帽子双倍不计入），🛡️ 一次，⚡ 3.2s，计时道具重复延长 50%
  *   障碍：间隔 max(0.62, 600/curSpeed, 1.35 - dist/4200) * U(0.85, 1.35) 秒（类型约束/无敌帧/连击未建模）
  *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/35) + floor(金币*0.7)（距离主导）
  *   升级价格 30 + 35*当前等级 + 10*当前等级^2（二次增长）；局中/暂停禁买升级
@@ -36,6 +39,8 @@ function makeRng(seed) {
 }
 
 const CHESTS = [{m:500,st:10,coins:5},{m:1000,st:15,coins:10},{m:2000,st:15,coins:10},{m:3000,st:15,coins:10},{m:3600,st:12,coins:5},{m:4219,st:0,coins:30}];
+// 与 app.js 同步的校准常量（改 app 必须同步改这里，反之亦然）
+const DRINK_STAMINA = 15, DRINK_PITY = 4, HIT_DAMAGE = 19, PITY_PICKUP = 0.95;
 
 function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
   const maxStamina = 100 + up.stamina * 15;
@@ -72,29 +77,30 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
       if (rng() < hitProb) {
         if (burstT > 0) coins += 2;
         else if (shield) { shield = false; stamina = Math.min(maxStamina, stamina + 6); }
-        else { stamina -= 18; hits++; }
+        else { stamina -= HIT_DAMAGE; hits++; }
       }
       spawnT = Math.max(0.62, 600 / curSpeed, 1.35 - dist / 4200) * (0.85 + rng() * 0.5);
     }
 
     itemT -= dt;
     if (itemT <= 0) {
-      if (rng() < itemSpawnProb) {
-        // 保底按生成计数（与 app.js 一致）：连续 2 个道具无饮料，下一个强制饮料；拾取失败也算已生成
+      // 保底（与 app.js spawnItemCheck 一致）：旱期判定也计数；到阈值绕过生成门必出低空饮料
+      const pityReady = itemsSinceDrink >= DRINK_PITY;
+      if (pityReady || rng() < itemSpawnProb) {
         let kind;
-        if (itemsSinceDrink >= 2) kind = "drink";
+        if (pityReady) kind = "drink";
         else {
           const pool = stamina < 30 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
           kind = pool[Math.floor(rng() * pool.length)];
         }
         itemsSinceDrink = kind === "drink" ? 0 : itemsSinceDrink + 1;
-        if (rng() < itemPickup) {
-        if (kind === "drink") { const gain = Math.min(18, maxStamina - stamina); stamina += gain; coins += Math.floor((18 - gain) / 2); drinks++; }
+        if (rng() < (pityReady ? PITY_PICKUP : itemPickup)) {
+        if (kind === "drink") { const gain = Math.max(0, Math.min(DRINK_STAMINA, maxStamina - stamina)); stamina += gain; coins += Math.floor((DRINK_STAMINA - gain) / 2); drinks++; }
         else if (kind === "magnet") magnetT += magnetT > 0 ? 4 : 8;
         else if (kind === "shield") shield = true;
         else burstT += burstT > 0 ? 1.6 : 3.2; // skate/hat 仍按 burst 近似（已知漂移，见评审 S14）
         }
-      }
+      } else itemsSinceDrink++; // 生成门旱期判定计数
       itemT = 2.6;
     }
 
@@ -104,7 +110,7 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
       const p = magnetT > 0 ? 0.9 : coinPickup;
       for (let i = 0; i < n; i++) if (rng() < p) {
         coins++;
-        if (magnetT > 0 && ++magnetCoins >= 10) { magnetCoins -= 10; stamina = Math.min(maxStamina, stamina + 1); } // 磁铁每吸 10 币 +1 耐力
+        if (magnetT > 0 && ++magnetCoins >= 6) { magnetCoins -= 6; stamina = Math.min(maxStamina, stamina + 1); } // 磁铁每吸 6 币 +1 耐力
       }
       coinT = 2.2 + rng() * 2;
     }
@@ -142,6 +148,7 @@ const HIT_PROBS = [0, 0.05, 0.1, 0.2, 0.35];
 console.log(`圣诞马拉松耐力经济模拟：每场景 ${N} 局，道具拾取率 75%，金币拾取率 45%`);
 console.log("撞击率 = 每个障碍被撞上的概率（0=完美走位，0.35≈新手频繁撞）\n");
 
+const calibration = {}; // 无升级完赛率（R9 校准判定用）
 for (const { label, up } of UPGRADE_SETS) {
   console.log(`【${label.trim()}】耐力上限 ${100 + up.stamina * 15}，道具生成率 ${(Math.min(24, 14 + up.luck * 2) * 4).toFixed(0)}%/2.6s`);
   console.log("  撞击率 | 中位距离 |  P10  |  P90  | ≥1000m | 完赛4219 | 平均积分 | 撞击/分钟");
@@ -149,6 +156,7 @@ for (const { label, up } of UPGRADE_SETS) {
     const rng = makeRng(20261225 + up.stamina * 1000 + up.speed * 100 + up.luck * 10 + Math.round(hp * 100));
     const runs = Array.from({ length: N }, () => simulateRun(rng, up, hp));
     const s = stats(runs);
+    if (up.stamina === 0 && up.speed === 0 && up.luck === 0) calibration[hp] = s.ge4219;
     console.log(
       `   ${hp.toFixed(2)}  | ${String(s.median).padStart(6)}m | ${String(s.p10).padStart(4)}m | ${String(s.p90).padStart(4)}m |` +
       `  ${s.ge1000.toFixed(0).padStart(3)}%  |   ${s.ge4219.toFixed(0).padStart(3)}%   |  ${s.points.toFixed(0).padStart(5)}   |   ${s.hitsPerMin.toFixed(1)}`
@@ -156,6 +164,11 @@ for (const { label, up } of UPGRADE_SETS) {
   }
   console.log("");
 }
+
+// R9 校准目标：无升级完美走位（0.00）完赛 ≥93%，同时 0.10 保持 10–15%
+console.log(`【R9 校准】饮料 +${DRINK_STAMINA}、保底 ${DRINK_PITY} 次判定、撞击 -${HIT_DAMAGE}：` +
+  `完美完赛 ${calibration[0].toFixed(1)}%（目标 ≥93%），0.10 完赛 ${calibration[0.1].toFixed(1)}%（目标 10–15%）→ ` +
+  (calibration[0] >= 93 && calibration[0.1] >= 10 && calibration[0.1] <= 15 ? "达标 ✅" : "未达标 ❌") + "\n");
 
 // ---- 升级经济：从零开始攒到各档升级要跑多少局（撞击率 0.15 的普通玩家）----
 console.log("【升级经济】普通玩家（撞击率 0.15）逐局攒积分、优先买耐力>幸运>速度：");

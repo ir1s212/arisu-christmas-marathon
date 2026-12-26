@@ -1,25 +1,36 @@
 // 状态机测试：暂停守卫 / 升级购买 / 存档损坏恢复 / 成就解锁。
 const fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..");
-function boot(storage) {
+function boot(storage, opts) {
+  opts = opts || {};
   const els = {};
   const makeEl = (id) => {
-    const el = { id, textContent: "", innerHTML: "", hidden: false, style: {}, disabled: false, _h: {}, _cls: {},
+    const el = { id, textContent: "", innerHTML: "", hidden: false, style: {}, disabled: false, _h: {}, _cls: {}, className: "", dataset: {},
       addEventListener(t, f) { this._h[t] = f; }, querySelectorAll: () => [],
-      appendChild() {}, focus() {}, setAttribute() {}, scrollIntoView() {},
+      appendChild(c) { if (c && c.id) els[c.id] = c; }, insertBefore(c) { if (c && c.id) els[c.id] = c; },
+      focus() {}, setAttribute() {}, scrollIntoView() {},
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 370, height: 148 }), clientWidth: 370 };
-    el.classList = { add() {}, toggle(c, f) { el._cls[c] = !!f; } };
+    el.style.setProperty = function (k, v) { this[k] = v; };
+    el.classList = { add(c) { el._cls[c] = true; }, remove(c) { el._cls[c] = false; },
+      toggle(c, f) { el._cls[c] = f === undefined ? !el._cls[c] : !!f; },
+      contains(c) { return !!el._cls[c]; } };
     return el;
   };
-  const ctxStub = new Proxy({}, { get: (t, p) =>
+  const ctxStub = new Proxy({}, { get: (t, p) => p in t ? t[p] :
     (p === "createLinearGradient" || p === "createRadialGradient") ? () => ({ addColorStop() {} }) :
-    p === "measureText" ? (s) => ({ width: String(s).length * 20 }) : () => {}, set: () => true });
+    p === "measureText" ? (s) => ({ width: String(s).length * 20 }) : () => {},
+    set: (t, p, v) => { t[p] = v; return true; } });
   const g = { window: null, devicePixelRatio: 2, document: null, localStorage: null,
-    matchMedia: () => ({ matches: false }), addEventListener() {}, requestAnimationFrame: () => 1,
+    // opts.portrait: 窄竖屏媒体查询命中（W560）；其余（含 reduced-motion）不命中
+    matchMedia: (q) => ({ matches: !!(opts.portrait && String(q).includes("portrait")) }),
+    addEventListener(t, f) { (g._winH = g._winH || {})[t] = f; }, requestAnimationFrame: () => 1,
     navigator: {}, els, console, process, performance, setTimeout, clearTimeout, setInterval, clearInterval };
   g.window = g;
-  g.document = { getElementById: (id) => els[id] || (els[id] = makeEl(id)),
+  // continue-btn/endless-btn 忠实 DOM：index.html 无此按钮，未动态创建前返回 null（测真创建路径）
+  g.document = { getElementById: (id) => (id === "continue-btn" || id === "endless-btn")
+      ? (els[id] || null) : (els[id] || (els[id] = makeEl(id))),
     createElement: () => makeEl("x"), addEventListener() {}, hidden: false,
+    documentElement: makeEl("html"),
     querySelector: (sel) => els[sel] || (els[sel] = makeEl(sel)) };
   els["game"] = Object.assign(makeEl("game"), { width: 900, height: 360, getContext: () => ctxStub });
   g.localStorage = { _: Object.assign({}, storage), getItem(k) { return this._[k] || null; }, setItem(k, v) { this._[k] = v; } };
@@ -48,12 +59,11 @@ g.eval("togglePause(); togglePause(); togglePause(); togglePause();");
 assert(g.eval("paused") === false, "pause toggles back");
 assert(g.eval("rafId") !== 0, "exactly one raf scheduled");
 
-// 升级购买扣分与满级
-g.eval("save.points = 1000; renderUpgrades();");
+// 升级购买扣分与满级（直调真实 click handler，非手写算术模拟）
+g.eval("dist = 100; gameOver(); save.points = 1000; renderUpgrades();");
 const before = g.eval("save.points");
-g.eval("document.getElementById('up-stamina')"); // 存在即可，购买逻辑走同一路径模拟：
-g.eval("save.points -= upgradeCost(save.up.stamina); save.up.stamina++; persist(); renderUpgrades();");
-assert(g.eval("save.points") === before - 30 && g.eval("save.up.stamina") === 1, "upgrade deducts");
+g.els["up-stamina"]._h.click({ preventDefault() {} });
+assert(g.eval("save.points") === before - 30 && g.eval("save.up.stamina") === 1, "upgrade handler deducts");
 g.eval("save.up.luck = 5; renderUpgrades();");
 assert(g.els["up-luck"].disabled === true, "luck maxed disabled");
 
@@ -86,7 +96,8 @@ assert(g.eval("invulnT") > 0.6 && g.eval("invulnT") <= 0.7, "true hit grants 0.7
 
 // 饮料溢出 2:1 转金币
 g.eval("invulnT = 0; stamina = maxStamina(); coins = 0; items = [{x: player.x, y: player.y - 34, emoji: '🥤'}]; update(0.001);");
-assert(g.eval("coins") >= 8 && g.eval("coins") <= 9, "drink +18 overflow to coins: " + g.eval("coins"));
+const drinkHalf = Math.floor(g.eval("DRINK_STAMINA") / 2);
+assert(g.eval("coins") >= drinkHalf - 1 && g.eval("coins") <= drinkHalf, "drink overflow to coins: " + g.eval("coins"));
 
 // 擦身连击：地面 gap<64 计连击；飞鸟下蹲不计
 g = boot({});
@@ -171,23 +182,29 @@ assert(g.eval("combo") === 0, "snowball near-miss not yet past hit width");
 g.eval("obstacles[0].x = player.x - 44; update(0.001);");
 assert(g.eval("combo") === 1, "snowball near-miss after clearing hit width");
 
-// R9 饮料保底 + 饮料 +18
-g = boot({}); g.eval("start(); itemsSinceDrink = 2; spawnItem();");
+// R9/T5 饮料保底：强制饮料 + 站立可吃高度 + 饮料回耐值
+g = boot({}); g.eval("start(); itemsSinceDrink = DRINK_PITY; spawnItem();");
 assert(g.eval("items[items.length-1].emoji") === "🥤", "drink pity forces drink");
+assert(g.eval("items[items.length-1].y") === g.eval("GROUND - 50"), "pity drink at standing height");
 assert(g.eval("itemsSinceDrink") === 0, "pity counter resets on drink spawn");
 g.eval("stamina = 50; items = [{x: player.x, y: player.y - 34, emoji: '🥤'}]; update(0.001);");
-assert(g.eval("stamina") > 67.9 && g.eval("stamina") <= 68, "drink +18: " + g.eval("stamina"));
+assert(Math.abs(g.eval("stamina") - (50 + g.eval("DRINK_STAMINA"))) < 0.1, "drink stamina value: " + g.eval("stamina"));
 
-// S8 磁铁每吸 10 币 +1 耐力
-g = boot({}); g.eval("start(); magnetT = 8; magnetCoins = 9; stamina = 50; coinList = [{x: player.x, y: player.y - 34}]; update(0.001);");
-assert(g.eval("stamina") > 50.9, "magnet 10 coins +1 stamina: " + g.eval("stamina"));
+// T11 磁铁每吸 6 币 +1 耐力（帽子双倍不计入计数）
+g = boot({}); g.eval("start(); magnetT = 8; magnetCoins = 5; stamina = 50; coinList = [{x: player.x, y: player.y - 34}]; update(0.001);");
+assert(g.eval("stamina") > 50.9, "magnet 6 coins +1 stamina: " + g.eval("stamina"));
+g.eval("magnetCoins = 0; hatT = 5; coins = 0; coinList = [{x: player.x, y: player.y - 34}]; update(0.001);");
+assert(g.eval("coins") === 2 && g.eval("magnetCoins") === 1, "hat double coin counts once for magnet");
 
-// R10 到达间隔：地面→雪球生成间隔补差，雪球→地面可缩短，到达间隔一致
+// T10 到达间隔：按雪球真实 roll 算补差，ground→snow minGap=0.85，到达间隔守恒
 g = boot({});
-const gapGS = g.eval("spawnInterval('ground','snow',600,0.8)");
-const gapSG = g.eval("spawnInterval('snow','ground',600,0.8)");
-assert(gapGS > 0.8 && gapSG < 0.8, "arrival-gap spawn interval: " + gapGS + "/" + gapSG);
-assert(Math.abs((gapGS + 820 / 730 - 820 / 600) - 0.8) < 0.01, "snow arrival gap preserved");
+const travelDist = g.eval("(W + 50) - player.x");
+const gapFast = g.eval("spawnInterval('ground','snow',600,0.8,0,170)");
+const gapSlow = g.eval("spawnInterval('ground','snow',600,0.8,0,90)");
+assert(gapFast > gapSlow, "faster snowball needs larger spawn interval: " + gapFast + "/" + gapSlow);
+assert(Math.abs((gapFast + travelDist / 770 - travelDist / 600) - 0.85) < 0.01, "snow arrival gap = minGap 0.85 (fast roll)");
+assert(Math.abs((gapSlow + travelDist / 690 - travelDist / 600) - 0.85) < 0.01, "snow arrival gap = minGap 0.85 (slow roll)");
+assert(g.eval("minGap('ground','snow')") > 0, "ground->snow minGap > 0");
 
 // R11 教学 flash 只前 3 局
 g = boot({}); g.eval("save.runs = 5; save.best = 2000; reset();");
@@ -241,5 +258,125 @@ assert(g.eval("flashText") === "撞击", "queued flash shows next");
 // buffs 带剩余秒数
 g = boot({}); g.eval("start(); magnetT = 7.2; burstT = 2.1; updateHud();");
 assert(g.els["buffs"].textContent.includes("🧲8s") && g.els["buffs"].textContent.includes("⚡3s"), "buffs show seconds: " + g.els["buffs"].textContent);
+
+// ---- Round3 回归 ----
+
+// T2/M1+T4+T1 冲线即落账（刷新不丢）、成就按 4219 快照、无尽只结增量、纪录展示
+g = boot({}); g.eval("start(); runTime = 120; coins = 70; hits = 0; bestCombo = 3; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.eval("pendingFinish") === true, "pendingFinish at finish line");
+const persistedAtFinish = JSON.parse(g.localStorage._["arisu-marathon"]);
+assert(persistedAtFinish.best === 4219 && persistedAtFinish.points > 0, "finish settled+persisted immediately: " + JSON.stringify(persistedAtFinish));
+assert(Math.abs(persistedAtFinish.bestTime - 120) < 1, "bestTime persisted at finish");
+assert(g.els["overlay-text"].innerHTML.includes("已落账"), "finish overlay says settled");
+assert(g.els["overlay-text"].innerHTML.includes("最佳完赛用时"), "finish overlay shows best time");
+const pointsAtFinish = g.eval("save.points"), snapCoins = g.eval("finishSnapshot.coins");
+g.eval("continueEndless(); hits = 1; coins += 35; dist = 4300; stamina = 0.01; obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; update(0.05);");
+const expectedIncrement = (Math.floor(g.eval("dist") / 35) - Math.floor(4219 / 35)) +
+  (Math.floor(g.eval("coins") * 0.7) - Math.floor(snapCoins * 0.7));
+assert(g.eval("save.points") === pointsAtFinish + expectedIncrement, "endless settles increment only: +" + expectedIncrement);
+const achStore = JSON.parse(g.localStorage._["arisu-marathon-achievements"]);
+assert(achStore.unlocked["no-hit-finish"], "no-hit-finish survives endless hit (snapshot judging)");
+assert(g.els["overlay-text"].innerHTML.includes("无尽段增量积分"), "final overlay shows endless increment");
+assert(g.els["overlay-text"].innerHTML.includes("无尽最佳") && g.els["overlay-text"].innerHTML.includes("最佳完赛用时"), "final overlay shows records");
+
+// M2+T3+R3-1 pendingFinish 防误触 + 禁买 handler + 无尽按钮 class/动态创建
+g = boot({});
+assert(!g.els["continue-btn"], "continue-btn absent before dynamic creation (faithful DOM)");
+g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.eval("pendingFinish") === true, "pendingFinish for misclick tests");
+assert(g.els["continue-btn"] && g.els["continue-btn"]._cls["continue-btn"] && g.els["continue-btn"]._cls["endless-btn"], "continue-btn has CSS classes");
+g.eval("save.points = 500; renderUpgrades();");
+assert(g.els["up-stamina"].disabled === true, "upgrades disabled in pendingFinish");
+g.els["up-stamina"]._h.click({ preventDefault() {} });
+assert(g.eval("save.up.stamina") === 0 && g.eval("save.points") === 500, "pendingFinish upgrade handler refuses");
+g._winH.keydown({ code: "Space", preventDefault() {}, target: null });
+assert(g.eval("pendingFinish") === true && g.eval("running") === false, "space does not restart in pendingFinish");
+g._winH.keydown({ code: "ArrowUp", preventDefault() {}, target: null });
+assert(g.eval("pendingFinish") === true && g.eval("running") === false, "ArrowUp/Konami does not restart in pendingFinish");
+fire(g, "jump-btn", "pointerdown", { button: 0 });
+assert(g.eval("pendingFinish") === true && g.eval("running") === false, "jump-btn does not restart in pendingFinish");
+g.els["continue-btn"]._h.click({ preventDefault() {} });
+assert(g.eval("running") === true && g.eval("endless") === true, "continue-btn click enters endless");
+
+// T5 生成门旱期计数：连续判定无道具也计数，到阈值绕过生成门必出低空饮料
+g = boot({}); g.eval("start(); Math.random = () => 0.99;");
+g.eval("for (let i = 0; i < DRINK_PITY; i++) spawnItemCheck();");
+assert(g.eval("items.length") === 0 && g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "gate drought counts toward pity");
+g.eval("spawnItemCheck();");
+assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤" && g.eval("items[0].y") === g.eval("GROUND - 50"), "pity drink forced low despite gate");
+
+// T15 饮料溢出钳制：stamina 超上限不反向印钞
+g = boot({}); g.eval("start(); stamina = 10000; coins = 0; items = [{x: player.x, y: player.y - 34, emoji: '🥤'}]; update(0.001);");
+assert(g.eval("coins") <= Math.floor(g.eval("DRINK_STAMINA") / 2), "drink overflow clamped: " + g.eval("coins"));
+
+// M4 duck 定时器分源：click-duck 后下滑，两个释放定时器互不杀，蹲伏不卡死
+g = boot({}); g.eval("start();");
+g.eval("window._timers = []; setTimeout = (f, ms) => { window._timers.push(f); return window._timers.length; }; clearTimeout = (id) => { if (id) window._timers[id - 1] = null; };");
+fire(g, "duck-btn", "click", { detail: 0 });
+assert(g.eval("duckSources.button") === true, "click-duck sets button source");
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 60 });
+fire(g, "game", "pointermove", { pointerId: 1, clientX: 102, clientY: 95 });
+fire(g, "game", "pointerup", { pointerId: 1 });
+assert(g.eval("duckSources.swipe") === true, "swipe sets swipe source");
+g.eval("window._timers.forEach((f) => f && f());");
+assert(g.eval("duckHeld") === false && g.eval("duckSources.button") === false && g.eval("duckSources.swipe") === false, "per-source duck timers both release");
+
+// M12 跳跃缓冲：下滑清缓冲；按住 ↓ 落地不起跳
+g = boot({}); g.eval("start(); player.y = GROUND - 50; player.vy = 0; player.jumps = 2; jump();");
+assert(g.eval("jumpBufferT") > 0, "buffer armed before swipe");
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 60 });
+fire(g, "game", "pointermove", { pointerId: 1, clientX: 102, clientY: 95 });
+assert(g.eval("jumpBufferT") === 0, "swipe clears jump buffer");
+g = boot({}); g.eval("start(); player.y = GROUND - 2; player.vy = 500; player.jumps = 2; jumpBufferT = 0.12; setDuck(true, 'keyboard'); update(0.016);");
+assert(g.eval("player.y") === g.eval("GROUND") && g.eval("player.ducking") === true && g.eval("player.vy") === 0, "duck landing does not buffered-jump");
+
+// R3-3 flash 队列：info 入队重播、抢占清低优先、start/continueEndless 清状态
+g = boot({}); g.eval("start(); flash('宝箱','milestone'); flash('飞鸟教学','info');");
+assert(g.eval("flashText") === "宝箱" && g.eval("flashQueue.length") === 1, "info queued behind milestone, not dropped");
+g.eval("update(1.7)");
+assert(g.eval("flashText") === "飞鸟教学", "queued info replays");
+g.eval("clearFlashState(); flash('教学A','info'); flash('教学B','info'); flash('撞击','bad');");
+assert(g.eval("flashText") === "撞击" && g.eval("flashQueue.length") === 0, "preempt clears lower-prio queue");
+g.eval("dist = 100; gameOver(); flash('旧消息','milestone'); flash('排队','bad'); start();");
+assert(g.eval("flashText") === "" && g.eval("flashQueue.length") === 0, "start clears flash state");
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05); flash('旧消息','milestone'); flash('排队','bad'); continueEndless();");
+assert(g.eval("flashText").includes("无尽模式") && g.eval("flashQueue.length") === 0, "continueEndless clears old flash");
+
+// T12 蹲伏代价教学 flash
+g = boot({}); g.eval("start(); setDuck(true, 'keyboard');");
+assert(g.eval("flashText").includes("更耗耐力"), "duck cost taught on first duck: " + g.eval("flashText"));
+
+// M11 beep 关闭 ctx 自愈
+g = boot({}); g.eval("soundOn = true; audioCtx = { state: 'closed', createOscillator() { throw new Error('closed'); } }; beep(440, 0.1);");
+assert(g.eval("audioCtx === null || audioCtx.state !== 'closed'"), "beep discards closed ctx");
+
+// M6 draw/finalize 异常隔离：无 ellipse 不抛；points DOM 抛错结算页照常
+g = boot({}); g.eval("start(); ctx.ellipse = undefined; draw();");
+assert(true, "draw without ellipse does not throw");
+g = boot({}); g.eval("start(); dist = 100;");
+Object.defineProperty(g.els["points"], "textContent", { set() { throw new Error("dom boom"); } });
+g.eval("gameOver();");
+assert(g.els["overlay"].hidden === false && g.eval("save.points") > 0, "finalize DOM failure still settles + shows overlay");
+
+// T1 无尽难度爬升：4219 后额外消耗 (dist-4219)/3000
+g = boot({}); g.eval("start(); finished4219 = true; endless = true; milestonesHit = new Set([500,1000,2000,3000,3600,4219]); spawnT = 99; itemT = 99; coinT = 99; dist = 5000; stamina = 100; update(0.1);");
+assert(100 - g.eval("stamina") > 0.45, "endless extra drain at 5000m: " + (100 - g.eval("stamina")));
+
+// W560 竖屏裁视野：逻辑宽/player.x/CSS 约定/旋转无敌
+g = boot({}, { portrait: true });
+assert(g.eval("W") === 560 && g.eval("player.x") === 100, "portrait W=560 player.x=100");
+assert(g.document.documentElement.style["--game-w"] === "560" && g.document.documentElement._cls["portrait-narrow"], "CSS var + class on html");
+assert(g.els["stage-wrap"]._cls["portrait-narrow"] && g.els["game-shell"]._cls["portrait-narrow"], "portrait-narrow class on shell/stage");
+assert(g.els["game"].dataset.logicalWidth === "560", "canvas dataset logicalWidth");
+g.eval("start();");
+g.matchMedia = () => ({ matches: false });
+g.eval("applyViewportWidth();");
+assert(g.eval("W") === 900 && g.eval("player.x") === 130 && g.eval("invulnT") >= 0.3, "rotation switch: W900 + 0.3s invuln");
+
+// bestTime/bestEndless 存档载入 + medals 展示
+g = boot({ "arisu-marathon": '{"best":4219,"bestEndless":5000,"bestTime":95.5}' });
+assert(g.eval("save.bestTime") === 95.5 && g.eval("save.bestEndless") === 5000, "records load from save");
+g.eval("renderUpgrades();");
+assert(g.els["medals"].textContent.includes("无尽最佳 5000") && g.els["medals"].textContent.includes("最佳完赛用时"), "medals shows records");
 
 console.log("STATE OK");

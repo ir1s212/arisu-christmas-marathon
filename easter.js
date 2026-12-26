@@ -19,8 +19,11 @@
  *    isRunning: () => running && !paused 精确门控，并在 togglePause 里转发
  *    eggs.onPause(paused)（清序列缓冲，防暂停瞬间补完序列刷奖）；
  *    两者都没接时才退回 onStart/onGameOver + update 心跳推断（兜底，有 600ms 窗口）。
- *    arisu 每局限 1 次、月亮金币每局上限 12。Konami 未开局触发也算发现，
- *    彩虹光环效果带进下一局（onStart 不清掉），不会白发现。
+ *    arisu 每局限 1 次、月亮金币每局上限 12。Konami 蓄力（M10）：序列在未开局
+ *    时起头即算蓄力——方向键版第一个 ↑ 会顺带开局（app 的开局键），本文件用
+ *    捕获阶段监听先记下这个 ↑、onStart 保留序列前缀，补完后半段即蓄力成功，
+ *    光环下一局开局生效；WASD 版（W W S S A D A D B A）未开局可整段输完蓄力。
+ *    局内起头的序列则立即生效。蓄力也算发现，不会白输。
  *
  * 3) start() 里 reset() 之后加：        eggs.onStart();
  * 4) jump() 里 player.jumps++ 之后加：  eggs.onJump(player.jumps);
@@ -112,6 +115,7 @@
     var moonTaps = 0, moonTapWindowT = 0;
     var seqBuf = [];           // 输入序列缓冲
     var lastSeqAt = 0;         // 上一个序列按键时刻（超时清空）
+    var seqBeganIdle = false;  // 本条序列是否在未开局时起头（Konami 蓄力判定，M10）
     var lastDist = 0;
     // ---- 发奖门控状态：只有 running && !paused 才发金币/耐力 ----
     var runActive = false;     // onStart 置 true，onGameOver/onEnd 置 false，update 同步校正
@@ -164,15 +168,17 @@
     }
 
     // ---- 彩蛋 1：Konami 序列 → 彩虹光环 30 秒 ----
-    // 未开局触发：照常 discover（玩家确实输对了），但效果不立刻烧掉——
-    // rainbowPending 存着，onStart 把 30 秒带进下一局，不会被重置清掉。
-    // 局内暂停时触发：rainbowT 已置位、update 停摆不衰减，恢复后自然生效。
-    function triggerKonami() {
-      rainbowT = 30;
-      var pending = !runActive;
+    // 蓄力（M10）：序列在未开局时起头（beganIdle）或补完时未开局，都算蓄力——
+    // 方向键版第一个 ↑ 顺带开局、后半段在局内补完，也走蓄力，下一局开局生效，
+    // 本局不立刻烧掉（rainbowT 不置位，避免蓄力+立即双份）。照常 discover。
+    // 局内起头补完：立即生效；局内暂停时触发 rainbowT 置位、update 停摆不衰减。
+    function triggerKonami(beganIdle) {
+      var pending = !!beganIdle || !runActive;
       if (pending) rainbowPending = true;
-      if (!discover("konami", "彩虹光环")) {
-        flash(pending ? "🌈 彩虹光环已蓄力，开局就生效！" : "🌈 彩虹光环！爱丽丝的力量涌上来了");
+      else rainbowT = 30;
+      // 首次发现的 flash 也要带蓄力说明，否则玩家只看到「发现彩蛋」不知道光环在下一局
+      if (!discover("konami", pending ? "彩虹光环（已蓄力，下一局开局生效）" : "彩虹光环")) {
+        flash(pending ? "🌈 彩虹光环已蓄力，下一局开局就生效！" : "🌈 彩虹光环！爱丽丝的力量涌上来了");
       }
       [523, 659, 784, 1047].forEach(function (f, i) {
         setTimeout(function () { beep(f, 0.16, "triangle", 0.07); }, i * 110);
@@ -197,6 +203,7 @@
       if (!action) return;
       var now = Date.now();
       if (now - lastSeqAt > SEQ_TIMEOUT_MS) seqBuf = []; // 隔太久不跨时段/跨局拼凑
+      if (seqBuf.length === 0) seqBeganIdle = !runActive; // 新序列起头时刻的状态
       lastSeqAt = now;
       seqBuf.push(String(action).toLowerCase());
       if (seqBuf.length > 12) seqBuf.shift();
@@ -205,16 +212,20 @@
         var off = seqBuf.length - seq.length;
         return seq.every(function (s, i) {
           var got = seqBuf[off + i];
-          // KeyS 同时是 Konami 的 down 和 arisu 的 s，两种读法都成立
-          return got === s || (s === "s" && got === "down") || (s === "down" && got === "s");
+          // KeyS 同时是 Konami 的 down 和 arisu 的 s、KeyA 同时是 Konami 的
+          // left 和 arisu/Konami 尾巴的 a，两种读法都成立（WASD 版 Konami 靠这个）
+          return got === s || (s === "s" && got === "down") || (s === "down" && got === "s")
+            || (s === "left" && got === "a") || (s === "a" && got === "left");
         });
       };
-      if (tail(KONAMI)) { seqBuf = []; triggerKonami(); }
-      else if (tail(ARISU)) { seqBuf = []; triggerArisu(); }
+      if (tail(KONAMI)) { var beganIdle = seqBeganIdle; seqBuf = []; seqBeganIdle = false; triggerKonami(beganIdle); }
+      else if (tail(ARISU)) { seqBuf = []; seqBeganIdle = false; triggerArisu(); }
     }
 
-    // 键盘自监听：方向键/WASD + B/A + 字母（不拦截、不 preventDefault，
-    // 与 app.js 自己的按键处理互不影响；↑ 会顺带触发跳跃，属预期行为）
+    // 键盘自监听：方向键/WASD + B/A + 字母（不拦截、不 preventDefault、不
+    // stopPropagation，与 app.js 自己的按键处理互不影响；↑ 会顺带跳跃/开局）。
+    // 捕获阶段（M10）：必须赶在 app 的 keydown 之前记下未开局的第一个 ↑——
+    // app 先处理就会 start() 把 runActive 置真，蓄力判定永远看不到「未开局起头」。
     if (typeof global.addEventListener === "function" && global.document) {
       global.addEventListener("keydown", function (e) {
         if (!e || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -225,7 +236,16 @@
         };
         // 注意：KeyA 同时是 Konami 的 A 和 arisu 的首字母，按 "a" 喂入两边都成立
         if (map[e.code]) onInput(map[e.code]);
-        else if (/^(Key|Digit|Space|Enter|Arrow)/.test(e.code || "")) seqBuf = []; // 无关按键打断序列
+        else if (/^(Key|Digit|Space|Enter|Arrow)/.test(e.code || "")) { seqBuf = []; seqBeganIdle = false; } // 无关按键打断序列
+      }, true);
+    }
+
+    // seqBuf 是否为 Konami 前缀（onStart 保留未开局起头的半条序列用）
+    function isKonamiPrefix() {
+      if (seqBuf.length === 0 || seqBuf.length >= KONAMI.length) return false;
+      return seqBuf.every(function (got, i) {
+        var want = KONAMI[i];
+        return got === want || (want === "down" && got === "s") || (want === "left" && got === "a");
       });
     }
 
@@ -238,7 +258,11 @@
         doubleJumpsRun = 0; duckHoldT = 0; duckingNow = false; snowmanShown = false;
         crossed1225 = false; crossed4219 = false; coinMarks = {};
         moonTaps = 0; moonTapWindowT = 0; moonCoinsRun = 0;
-        arisuUsedRun = false; seqBuf = []; lastDist = 0;
+        arisuUsedRun = false;
+        // M10：未开局起头的 Konami 半条序列跨开局保留（第一个 ↑ 本身就是开局键，
+        // 清掉就永远蓄不了力）；其余情况照常清缓冲，防跨局拼凑。
+        if (!(seqBeganIdle && isKonamiPrefix())) { seqBuf = []; seqBeganIdle = false; }
+        lastDist = 0;
         runActive = true; pausedNow = false; lastFrameAt = Date.now();
         // 彩蛋 7：圣诞节当天开跑 → 节日横幅（每年只发现一次）
         var now = new Date();
@@ -438,12 +462,12 @@
 
       /* 暂停/恢复时调用（集成方 togglePause 里应转发；清序列缓冲防暂停瞬间补完刷奖。
          没转发时靠 isRunning hook 门控，再没有才靠 update 心跳兜底） */
-      onPause: function (v) { pausedNow = v === undefined ? true : !!v; seqBuf = []; },
+      onPause: function (v) { pausedNow = v === undefined ? true : !!v; seqBuf = []; seqBeganIdle = false; },
       onResume: function () { pausedNow = false; lastFrameAt = Date.now(); },
 
       /* 结算时调用：完赛且发现过任意彩蛋 → 结算小彩蛋提示 */
       onGameOver: function (d) {
-        runActive = false; pausedNow = false; duckingNow = false; seqBuf = [];
+        runActive = false; pausedNow = false; duckingNow = false; seqBuf = []; seqBeganIdle = false;
         saveStore(store); // 落盘攒批的 doubleJumpsTotal
         var n = foundCount(store);
         if (d >= 4219 && n >= TOTAL_EGGS) {
@@ -464,7 +488,7 @@
           banner: banner ? banner.text : null,
           particles: particles.length,
           canReward: canReward(), arisuUsedRun: arisuUsedRun, moonCoinsRun: moonCoinsRun,
-          rainbowPending: rainbowPending,
+          rainbowPending: rainbowPending, seqBeganIdle: seqBeganIdle, seqLen: seqBuf.length,
         };
       },
     };

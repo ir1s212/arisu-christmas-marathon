@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>战绩 · 爱丽丝的圣诞马拉松</title>
 <meta name="theme-color" content="#0a1626">
-<meta name="description" content="爱丽丝的圣诞马拉松本地战绩：最佳距离、里程积分、升级等级与奖牌进度。">
+<meta name="description" content="爱丽丝的圣诞马拉松本地战绩：最佳距离、无尽最佳、最佳完赛用时、里程积分、升级等级与奖牌进度。">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏆</text></svg>">
 <style>
   * { box-sizing: border-box; }
@@ -113,7 +113,8 @@
   .upgrade-card.affordable { border-color: var(--gold); }
   .upgrade-card .name { font-size: 17px; font-weight: 800; }
   .upgrade-card .lv { color: var(--gold); font-variant-numeric: tabular-nums; }
-  .pips { margin: 10px 0; letter-spacing: 3px; font-size: 13px; color: var(--mint); word-break: break-all; }
+  /* pips 不折行（R3-13）：12px + letter-spacing 1px，10 个约 129px，塞得进半宽卡 142px 内容宽 */
+  .pips { margin: 10px 0; letter-spacing: 1px; font-size: 12px; color: var(--mint); white-space: nowrap; }
   .pips .off { color: #5b7ea3; }
   .upgrade-card .effect { color: var(--muted); font-size: 14px; line-height: 1.7; }
   .upgrade-card .effect strong { color: var(--ink); }
@@ -181,6 +182,11 @@
       <div class="stat"><div class="v" id="total-lv">0</div><div class="k">升级总等级</div></div>
       <div class="stat"><div class="v" id="finish-pct">0%</div><div class="k">全程完成度</div></div>
     </div>
+    <!-- 无尽最佳 / 最佳完赛用时（T14）：读 save.bestEndless / save.bestTime，缺失显示 — -->
+    <div class="stats-row" style="margin-top:10px">
+      <div class="stat"><div class="v" id="best-endless">—</div><div class="k">♾️ 无尽最佳</div></div>
+      <div class="stat"><div class="v" id="best-time">—</div><div class="k">⏱️ 最佳完赛用时</div></div>
+    </div>
   </section>
 
   <section class="card">
@@ -199,7 +205,7 @@
     <button class="btn gold" id="share-btn" type="button">复制战绩，去群里晒</button>
   </div>
 
-  <footer>里程碑宝箱共六个：500 / 1000 / 2000 / 3000 / 3600 / 4219 米各一个，4219 米即全程马拉松完赛。— Ir1s</footer>
+  <footer>里程碑宝箱共六个：500 / 1000 / 2000 / 3000 / 3600 / 4219 米各一个，4219 米即全程马拉松完赛，完赛后可继续无尽模式刷新无尽最佳。— Ir1s</footer>
 </main>
 
 <script>
@@ -212,20 +218,28 @@ var MEDALS = [
   { dist: 4219, icon: "🥇", name: "全程完赛" }
 ];
 var UPGRADES = [
-  { key: "stamina", name: "💪 耐力", effect: function (lv) { return "耐力上限 <strong>" + (100 + lv * 15) + "</strong>（每级 +15）"; } },
-  { key: "speed",   name: "👟 速度", effect: function (lv) { return "全程速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18），耐力消耗 <strong>-" + Math.min(20, lv * 4) + "%</strong>（每级 -4%，上限 -20%）"; } },
-  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具判定出现率 <strong>" + Math.round(Math.min(0.24, 0.14 + lv * 0.02) * 4 * 100) + "%</strong>（每 2.6 秒判定一次，每级 +8 个百分点，上限 96%）"; } }
+  { key: "stamina", name: "💪 耐力", effect: function (lv) { return "上限 <strong>" + (100 + lv * 15) + "</strong>（+15/级）"; } },
+  { key: "speed",   name: "👟 速度", effect: function (lv) { return "速度 <strong>" + (330 + lv * 18) + "</strong>（+18/级）· 减耗 <strong>-" + Math.min(20, lv * 4) + "%</strong>（上限 -20%）"; } },
+  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具出现率 <strong>" + Math.round(Math.min(0.24, 0.14 + lv * 0.02) * 4 * 100) + "%</strong>（+8%/级，上限 96%）"; } }
 ];
 function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; }
 function upgradeCost(lv) { return 30 + lv * 35 + lv * lv * 10; }
 var UP_MAX = { stamina: 10, speed: 8, luck: 5 };
 
-var save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
+function fmtTime(s) {
+  s = Math.max(0, Math.round(s));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+var save = { best: 0, points: 0, bestEndless: 0, bestTime: 0, up: { stamina: 0, speed: 0, luck: 0 } };
 try {
   var raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
-  save.best = num(raw.best);
-  save.points = num(raw.points);
-  if (raw.up) UPGRADES.forEach(function (u) { save.up[u.key] = num(raw.up[u.key]); });
+  // clamp（M8）：存档被改坏/版本混搭时不显示离谱数字；等级按各自上限钳，总等级随之封顶 23
+  save.best = Math.min(999999, num(raw.best));
+  save.points = Math.min(99999999, num(raw.points));
+  save.bestEndless = Math.min(999999, num(raw.bestEndless));
+  var bt = Number(raw.bestTime);
+  save.bestTime = isFinite(bt) && bt > 0 && bt <= 86400 ? bt : 0;
+  if (raw.up) UPGRADES.forEach(function (u) { save.up[u.key] = Math.min(UP_MAX[u.key], num(raw.up[u.key])); });
 } catch (e) {}
 
 var best = save.best;
@@ -240,6 +254,8 @@ document.getElementById("best").textContent = best;
 document.getElementById("points").textContent = save.points;
 document.getElementById("total-lv").textContent = totalLv;
 document.getElementById("finish-pct").textContent = Math.min(100, Math.floor(best / 4219 * 100)) + "%";
+document.getElementById("best-endless").textContent = save.bestEndless > 0 ? save.bestEndless + " m" : "—";
+document.getElementById("best-time").textContent = save.bestTime > 0 ? fmtTime(save.bestTime) : "—";
 document.getElementById("medal-now").textContent =
   best >= 4219 ? "🥇 已完赛全程马拉松，传说中的冒险者！"
   : currentMedal ? currentMedal.icon + " 当前奖牌：" + currentMedal.name
@@ -260,7 +276,9 @@ MEDALS.forEach(function (m) {
   track.appendChild(el);
 });
 document.getElementById("next-hint").innerHTML =
-  best >= 4219 ? "全程 <strong>4219 米</strong>已完赛，接下来就是刷新自己的纪录了。"
+  best >= 4219 ? (save.bestEndless > 4219
+      ? "全程 <strong>4219 米</strong>已完赛，无尽模式最佳 <strong>" + save.bestEndless + " 米</strong>，继续刷新纪录吧！"
+      : "全程 <strong>4219 米</strong>已完赛，下次完赛后试试 ♾️ 无尽模式，能跑多远算多远。")
   : nextMedal ? "下一块奖牌 " + nextMedal.icon + " <strong>" + nextMedal.name + "</strong>（" + nextMedal.dist +
       " 米），还差 <strong>" + (nextMedal.dist - best) + " 米</strong>。加油，冒险者！"
   : "";
@@ -288,6 +306,8 @@ document.getElementById("share-btn").addEventListener("click", function () {
   var btn = this;
   var medalText = best >= 4219 ? "，全程完赛🥇" : currentMedal ? "，拿到" + currentMedal.icon + currentMedal.name : "";
   var text = "🎄 我在爱丽丝的圣诞马拉松最佳跑了 " + best + " 米" + medalText +
+    (save.bestEndless > 4219 ? "，无尽模式最佳 " + save.bestEndless + " 米" : "") +
+    (save.bestTime > 0 ? "，最佳完赛用时 " + fmtTime(save.bestTime) : "") +
     "，升级总等级 Lv." + totalLv + "！你能跑多远？\n" +
     location.href.replace(/records\.html.*$/, "");
   function done(ok) { btn.textContent = ok ? "已复制，去群里晒吧！" : "复制失败，长按战绩手动复制"; }
