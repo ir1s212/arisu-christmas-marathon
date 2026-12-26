@@ -1536,14 +1536,23 @@ function drawInner() {
       drawIsolated(() => sprites.drawObstacle(ctx, o, GROUND, tSec, { reducedMotion: REDUCED_MOTION }));
     if (ok) return;
     drawIsolated(() => {
-    // 先画地面投影标定落点 R4-9：飞鸟投影更淡更小，雪球/地面障碍贴地椭圆
+    // 地面警示盘标定判定范围（与 sprites 主绘制同语言）：地面/雪球红黄盘
+    // 半径=判定半宽，飞鸟只留投影；障碍不明显时回退路径也不许糊
     if (o.smashed) return;
     if (o.x > -60 && o.x < W + 80) {
       ctx.save();
-      ctx.fillStyle = o.flying ? "rgba(40,70,110,.18)" : "rgba(40,70,110,.30)";
       ctx.translate(o.x, GROUND + 4);
       ctx.scale(1, 0.22);
-      ctx.beginPath(); ctx.arc(0, 0, o.flying ? 20 : 28, 0, Math.PI * 2); ctx.fill();
+      const pr = o.flying ? 24 : o.snowball ? 40 : 34;
+      ctx.beginPath(); ctx.arc(0, 0, pr + 3, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255,255,255,.8)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      ctx.fillStyle = o.flying ? "rgba(40,70,110,.35)" : "#ffd94d"; ctx.fill();
+      if (!o.flying) {
+        ctx.clip();
+        ctx.fillStyle = "#e03a4a";
+        for (let i = -3; i <= 3; i++) ctx.fillRect(i * 15, -pr, 8, pr * 2);
+      }
       ctx.restore();
     }
     if (o.snowball) {
@@ -1560,6 +1569,11 @@ function drawInner() {
       return;
     }
     ctx.font = (o.flying ? 38 : 54) + "px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 7; // 白描边：暗松林前先跳出来
+    ctx.strokeText(o.emoji, o.x - (o.flying ? 19 : 24), o.y);
+    ctx.strokeStyle = "rgba(10,20,38,.85)"; ctx.lineWidth = 3;
+    ctx.strokeText(o.emoji, o.x - (o.flying ? 19 : 24), o.y);
     ctx.fillText(o.emoji, o.x - (o.flying ? 19 : 24), o.y); // 飞鸟字形 38px，中心对齐判定 x（R4-9）
     });
   });

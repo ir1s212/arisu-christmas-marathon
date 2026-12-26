@@ -219,9 +219,49 @@
   // 跟道具抢语言、余光里「发光=可拾取」被污染——旧版四种颜色/alpha
   // 的底衬（冰冷暗 .30/岩暖 .20/蝠暖 .22/雪球冷暗 .32，树/礼物/雪人/
   // 猫头鹰还没有）全部统一为这一团暗影，冰的青色径向光晕一并删除。
-  var BACKING = "rgba(12,24,42,.26)";
+  var BACKING = "rgba(10,20,38,.42)";
   function backing(ctx, x, y, rx, ry) {
-    fillEll(ctx, x + 2.5, y + 2.5, rx, ry, BACKING);
+    // 群友反馈障碍不明显：暗影加深 + 一圈白边，暗松林前靠白边、亮雪地前靠暗影，
+    // 两种底上轮廓都先于细节被看见（仍是暗影语言，不与道具发光混淆）
+    fillEll(ctx, x + 2.5, y + 2.5, rx + 2, ry + 2, BACKING);
+    ellPath(ctx, x + 2.5, y + 2.5, rx + 2, ry + 2);
+    setStroke(ctx, "rgba(255,255,255,.38)"); setLW(ctx, 2.2); ctx.stroke();
+  }
+  // 警示底盘（地面障碍/雪球）：红白斜纹椭圆盘，半径=判定半宽（地面 34/雪球 40），
+  // 把「判定范围」直接画在雪面上——撞没撞上看盘子边缘，不再觉得判定怪。
+  // 脉冲只动 alpha（reducedMotion 静止），斜纹一条路径批填充省调用。
+  function hazardBase(ctx, x, y, rx, t, reduced) {
+    var ry = rx * 0.22 + 2;
+    var prev = alphaOf(ctx);
+    ctx.globalAlpha = prev * (reduced ? 0.92 : 0.86 + Math.sin(t * 6) * 0.14);
+    ellPath(ctx, x, y, rx + 2.5, ry + 2);
+    setStroke(ctx, "rgba(255,255,255,.75)"); setLW(ctx, 2.4); ctx.stroke(); // 白外圈：暗地面上先跳出来
+    ctx.save();
+    ellPath(ctx, x, y, rx, ry); ctx.clip();
+    setFill(ctx, "#ffd94d"); ctx.fillRect(x - rx, y - ry, rx * 2, ry * 2);
+    ctx.beginPath();
+    for (var i = -3; i <= 3; i++) {
+      var bx = x + i * 15;
+      ctx.moveTo(bx, y + ry); ctx.lineTo(bx + 8, y + ry);
+      ctx.lineTo(bx + 8 + ry * 1.6, y - ry); ctx.lineTo(bx + ry * 1.6, y - ry);
+      ctx.closePath();
+    }
+    setFill(ctx, "#e03a4a"); ctx.fill();
+    ctx.restore();
+    ellPath(ctx, x, y, rx, ry);
+    setStroke(ctx, "rgba(70,16,24,.92)"); setLW(ctx, 2.4); ctx.stroke();
+    ctx.globalAlpha = prev;
+  }
+  // 飞鸟下蹲提示：鸟身下方两道琥珀色下箭头（深描边打底），余光里先认出「要蹲」
+  function duckChevrons(ctx, x, y, t, reduced) {
+    var bob = reduced ? 0 : Math.sin(t * 7) * 2.2;
+    for (var i = 0; i < 2; i++) {
+      var cy = y + 9 + i * 10 + bob, w = 13 - i * 3;
+      ctx.beginPath();
+      ctx.moveTo(x - w, cy); ctx.lineTo(x, cy + 7); ctx.lineTo(x + w, cy);
+      setStroke(ctx, "rgba(60,32,4,.9)"); setLW(ctx, 5.2); setRound(ctx); ctx.stroke();
+      setStroke(ctx, "#ffb52e"); setLW(ctx, 3); ctx.stroke();
+    }
   }
   function radialGlow(ctx, x, y, r, inner, outer) {
     if (typeof ctx.createRadialGradient === "function") {
@@ -257,10 +297,10 @@
   var PLATE_COLS = [C.armorSh, C.armorW, C.armorSh];
   var ITEM_DASH = [7, 6], SHIELD_DASH = [9, 8], EMPTY_DASH = []; // 虚线表复用，免每帧建数组
   var TREE_TIERS = [
-    { base: -6, w: 43, h: 15, col: "#1d6344" },
-    { base: -17, w: 37, h: 14, col: "#247550" },
-    { base: -28, w: 30, h: 13, col: "#2b8a5e" },
-    { base: -38, w: 22, h: 12, col: "#34a06c" },
+    { base: -6, w: 43, h: 15, col: "#14703f" },
+    { base: -17, w: 37, h: 14, col: "#1a8a4c" },
+    { base: -28, w: 30, h: 13, col: "#22a35a" },
+    { base: -38, w: 22, h: 12, col: "#2cba6a" },
   ];
   var TREE_BAUBLES = [
     [-13, -11, "#ff5a6e"], [9, -13, "#ffd94d"], [15, -8, "#5ac8fa"],
@@ -824,7 +864,7 @@
       ctx.quadraticCurveTo(-hw * 0.55, top + tr.h * 0.42, 0, top);
       ctx.closePath();
       setFill(ctx, tr.col); ctx.fill();
-      setStroke(ctx, "rgba(8,40,26,.85)"); setLW(ctx, 1.9); // R6-13 树描边与冰/岩同档
+      setStroke(ctx, "rgba(4,34,20,.95)"); setLW(ctx, 2.6); // 描边加粗：手机小屏轮廓不糊
       if (ctx.lineJoin !== "round") ctx.lineJoin = "round";
       ctx.stroke();
       // 枝叶积雪：下缘一排扁雪包（同色一条路径批填充）+ 顶部雪尘
@@ -845,15 +885,15 @@
     }
     // 金色花环串（正弦垂线，scratch 点）+ 彩球
     for (var g = 0; g <= 16; g++) GARLAND_PTS[g][0] = Math.sin(g * 1.15 + seed) * GARLAND_W[g];
-    curve(ctx, GARLAND_PTS, 1.5, "rgba(255,217,77,.85)");
+    curve(ctx, GARLAND_PTS, 2.4, "rgba(255,224,102,.95)");
     // 彩球批处理：球身逐色填充，描边/高光各一条路径（moveTo 防子路径连线）
     for (var b = 0; b < TREE_BAUBLES.length; b++) {
-      circ(ctx, TREE_BAUBLES[b][0], TREE_BAUBLES[b][1], 2.5, TREE_BAUBLES[b][2]);
+      circ(ctx, TREE_BAUBLES[b][0], TREE_BAUBLES[b][1], 3.2, TREE_BAUBLES[b][2]);
     }
     ctx.beginPath();
     for (var b2 = 0; b2 < TREE_BAUBLES.length; b2++) {
-      ctx.moveTo(TREE_BAUBLES[b2][0] + 2.5, TREE_BAUBLES[b2][1]);
-      ctx.arc(TREE_BAUBLES[b2][0], TREE_BAUBLES[b2][1], 2.5, 0, TAU);
+      ctx.moveTo(TREE_BAUBLES[b2][0] + 3.2, TREE_BAUBLES[b2][1]);
+      ctx.arc(TREE_BAUBLES[b2][0], TREE_BAUBLES[b2][1], 3.2, 0, TAU);
     }
     setStroke(ctx, "rgba(20,40,30,.45)"); setLW(ctx, 0.8); ctx.stroke();
     ctx.beginPath();
@@ -976,18 +1016,18 @@
   var ICE_HI_L = [-11.5, -24], ICE_HI_R = [13.5, -27];
   function drawIceShard(ctx, pts, col, hi) {
     // R6-13 深描边 2.2 逻辑px（390 下 1.5 实际）：冰晶不再靠亚像素蓝边撑轮廓
-    poly(ctx, pts, col, "rgba(18,52,86,.92)", 2.2);
+    poly(ctx, pts, col, "rgba(8,40,74,.96)", 2.9);
     seg(ctx, pts[0][0] + 2.5, pts[0][1] - 3, hi[0], hi[1], 2.2, "rgba(255,255,255,.85)");
   }
   function drawIce(ctx, t, seed, reduced) {
     backing(ctx, 0, -27, 21, 28); // R7-4 统一深色投影（原冷暗 .30 与他种不一致）
     fillEll(ctx, 0, -0.6, 20, 4.2, "rgba(24,58,92,.5)"); // 底座深色压边
     fillEll(ctx, 0, -0.8, 17, 3.2, "rgba(240,248,255,.95)");
-    drawIceShard(ctx, ICE_SHARD_L, "#9fd0f0", ICE_HI_L);
-    drawIceShard(ctx, ICE_SHARD_R, "#82bce6", ICE_HI_R);
+    drawIceShard(ctx, ICE_SHARD_L, "#63b8ec", ICE_HI_L);
+    drawIceShard(ctx, ICE_SHARD_R, "#3f9cdd", ICE_HI_R);
     // 主晶柱：三面切面
-    poly(ctx, [[-8, 0], [-7, -38], [-1, -55], [3, -38], [4, 0]], "#bde2f8", "rgba(18,52,86,.92)", 2.2);
-    poly(ctx, [[3, -38], [10, -30], [11, 0], [4, 0]], "#6fb2e2", "rgba(18,52,86,.92)", 2.2);
+    poly(ctx, [[-8, 0], [-7, -38], [-1, -55], [3, -38], [4, 0]], "#8fd0f6", "rgba(8,40,74,.96)", 2.9);
+    poly(ctx, [[3, -38], [10, -30], [11, 0], [4, 0]], "#2f8ad2", "rgba(8,40,74,.96)", 2.9);
     poly(ctx, [[-1, -55], [3, -38], [-7, -38]], "#eaf7ff");
     seg(ctx, -4.6, -6, -3.4, -34, 2.6, "rgba(255,255,255,.9)");
     seg(ctx, 6.8, -8, 6.2, -26, 1.8, "rgba(255,255,255,.55)");
@@ -1009,9 +1049,9 @@
     // 主岩体（多边形切面，深描边 2.2 逻辑px，R6-13）
     poly(ctx, [
       [-20, 0], [-19.5, -20], [-12, -39], [-2, -51], [9, -48], [18, -32], [20, -12], [19, 0],
-    ], "#7d8ca3", "rgba(20,30,46,.95)", 2.2);
-    poly(ctx, [[-12, -39], [-2, -51], [4, -36], [-3, -19], [-14, -21]], "#97a8bf");
-    poly(ctx, [[9, -48], [18, -32], [20, -12], [10, -17], [4, -36]], "#5f7089");
+    ], "#8fa2ba", "rgba(14,24,40,.97)", 2.9);
+    poly(ctx, [[-12, -39], [-2, -51], [4, -36], [-3, -19], [-14, -21]], "#b3c3d8");
+    poly(ctx, [[9, -48], [18, -32], [20, -12], [10, -17], [4, -36]], "#6d81a0");
     poly(ctx, [[-14, -21], [-3, -19], [2, 0], [-16, 0]], "#6b7d96");
     seg(ctx, -8, -33, -4, -22, 1.3, "rgba(40,52,72,.65)"); // 裂纹
     seg(ctx, -4, -22, 1, -26, 1.3, "rgba(40,52,72,.65)");
@@ -1061,8 +1101,8 @@
       ctx.quadraticCurveTo(side * 13.5, tipY + 14.5, side * 10, 6);
       ctx.quadraticCurveTo(side * 7, 0, side * 8, -8);
       ctx.closePath();
-      ctx.fillStyle = side < 0 ? "#7a5a3d" : "#8a6a48"; ctx.fill();
-      ctx.strokeStyle = "rgba(52,34,16,.9)"; ctx.lineWidth = 1.9; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.fillStyle = side < 0 ? "#9a6c3e" : "#b07f4a"; ctx.fill();
+      ctx.strokeStyle = "rgba(44,26,10,.96)"; ctx.lineWidth = 2.6; ctx.lineJoin = "round"; ctx.stroke();
       curve(ctx, [
         [side * 10, -5], [side * 15, -8 - flap * 6], [side * 20.5, tipY + 1.5],
       ], 1.6, "rgba(240,220,190,.55)"); // 羽纹
@@ -1074,7 +1114,7 @@
     poly(ctx, [[-5, 12], [5, 12], [7, 19], [2.4, 17.4], [0, 19.6], [-2.4, 17.4], [-7, 19]],
       "#6e5136", "rgba(66,44,24,.7)", 1.1);
     // 身体 + 肚皮羽纹
-    ellStroke(ctx, 0, 1, 12.6, 15.6, "#96754f", "rgba(52,34,16,.92)", 1.9); // R6-13 猫头鹰描边同档
+    ellStroke(ctx, 0, 1, 12.6, 15.6, "#b8895a", "rgba(44,26,10,.96)", 2.6); // R6-13 猫头鹰描边同档
     fillEll(ctx, 0, 6.5, 8.4, 9.6, "#f2e3c8");
     if (typeof ctx.ellipse === "function") { // 肚皮羽纹 9 弧同描边，一条路径批描
       ctx.beginPath();
@@ -1146,13 +1186,13 @@
       ctx.quadraticCurveTo(side * 8.5, tipY + 7, side * 7, 7);
       ctx.quadraticCurveTo(side * 5, 0, side * 6, -6);
       ctx.closePath();
-      ctx.fillStyle = side < 0 ? "#544573" : "#65548a"; ctx.fill();
-      ctx.strokeStyle = "rgba(24,16,42,.95)"; ctx.lineWidth = 2.1; ctx.lineJoin = "round"; ctx.stroke();
+      ctx.fillStyle = side < 0 ? "#705c9c" : "#836fb2"; ctx.fill();
+      ctx.strokeStyle = "rgba(18,10,36,.97)"; ctx.lineWidth = 2.7; ctx.lineJoin = "round"; ctx.stroke();
       seg(ctx, side * 7, -5, side * 16, -9 - flap * 7, 1.5, "rgba(205,188,240,.65)"); // 翼骨
       seg(ctx, side * 7, -3, side * 12.5, tipY + 9, 1.3, "rgba(205,188,240,.5)");
     }
-    ellStroke(ctx, 0, 2, 9.6, 12, "#6a5a8c", "rgba(24,16,42,.95)", 2.1);
-    fillEll(ctx, 0, 6.5, 5.8, 7.4, "#9a8ab8");
+    ellStroke(ctx, 0, 2, 9.6, 12, "#8a76b4", "rgba(18,10,36,.97)", 2.7);
+    fillEll(ctx, 0, 6.5, 5.8, 7.4, "#c4b4e0");
     // 大耳 + 内耳粉
     poly(ctx, [[-7.5, -7], [-10.5, -18.5], [-2.5, -11.5]], "#65548a", "rgba(24,16,42,.95)", 1.9);
     poly(ctx, [[7.5, -7], [10.5, -18.5], [2.5, -11.5]], "#65548a", "rgba(24,16,42,.95)", 1.9);
@@ -1203,9 +1243,12 @@
       }));
     } else setFill(ctx, "#f2f8fe");
     ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
-    setStroke(ctx, "rgba(38,84,128,.95)"); setLW(ctx, 2.4); ctx.stroke(); // 深描边（390 下 1.6 实际）
+    setStroke(ctx, "rgba(20,58,98,.97)"); setLW(ctx, 3.2); ctx.stroke(); // 深描边加粗：白球压白雪也跳得出
     ctx.beginPath(); ctx.arc(0, 0, r - 1.5, 0, TAU); ctx.clip();
     ctx.rotate(num(o.spin, 0)); // 滚动纹理随 o.spin 转（与判定绑定的滚动，reduced 也保留）
+    // 红缎带绕球一周随滚动转：白球在白雪地上靠这条红带先被看见（危险色，非拾取光晕）
+    setFill(ctx, "#e03a4a"); ctx.fillRect(-r, -6.5, r * 2, 13);
+    setFill(ctx, "#ffd94d"); ctx.fillRect(-r, -6.5, r * 2, 2.4); ctx.fillRect(-r, 4.1, r * 2, 2.4);
     for (var s = 0; s < SNOWBALL_SPOTS.length; s++) {
       var sp = SNOWBALL_SPOTS[s];
       fillEll(ctx, sp[0], sp[1], sp[2], sp[2] * 0.72,
@@ -1242,14 +1285,15 @@
     var seed = phaseOf(o, x);
     ctx.save();
     if (o.snowball || emoji === "⚪" || emoji === "❄") {
-      groundShadow(ctx, x, groundY + 3.5, 27, 0.3);
+      hazardBase(ctx, x, groundY + 3.5, 40, t, reduced); // 盘半径=雪球判定半宽 40
       drawSnowball(ctx, o, baseY, t, seed, reduced);
     } else if (o.flying || emoji === "🦉" || emoji === "🦇") {
-      groundShadow(ctx, x, groundY + 3.5, 20, 0.17);
+      groundShadow(ctx, x, groundY + 3.5, 24, 0.3);
+      duckChevrons(ctx, x, baseY, t, reduced);
       ctx.translate(x, baseY - 18);
       if (emoji === "🦇") drawBat(ctx, t, seed, reduced); else drawOwl(ctx, t, seed, reduced);
     } else {
-      groundShadow(ctx, x, groundY + 3.5, 23, 0.3);
+      hazardBase(ctx, x, groundY + 3.5, 34, t, reduced); // 盘半径=地面判定半宽 34
       ctx.translate(x, baseY);
       if (emoji === "🎄") drawTree(ctx, t, seed, reduced);
       else if (emoji === "⛄" || emoji === "☃") drawSnowman(ctx, t, seed, reduced);
