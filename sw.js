@@ -32,7 +32,7 @@
 // 未知 GET 不入缓存、query 不剥（id=1/id=2 绝不串体），只透传/兜底。
 // 读缓存只读自己 CACHE_NAME（S8，不用搜全部缓存的 caches.match，旧版/
 // 同源其他项目条目不影子当前版）；根路径与 index.html 互为离线兜底。
-const CACHE_VERSION = "v13"; // v13：障碍可见度（警示盘/描边/提亮），清 v12 旧条目
+const CACHE_VERSION = "v14"; // v14：去掉无尽结算里已不存在的单局饮料门槛提示，清 v13 旧条目
 const NETWORK_TIMEOUT_MS = 3000;
 const CACHE_TIMEOUT_MS = 1500;
 const PUT_WAIT_MS = 5000; // R4：cache.put 后台写入的 waitUntil 上限，挂起不钉死 SW

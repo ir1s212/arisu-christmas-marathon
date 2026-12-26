@@ -804,8 +804,8 @@ function finalizeRun(showOverlay) {
     // X6 口径写明：无尽段新越过单局成就门槛时结算页解释为什么没解锁
     // （单局成就只按 4219 冲线快照判定，防无尽拖长刷；累计/无尽照常）
     const crossed = [];
+    // 饮料成就已改累计口径（drinks-total-50），无单局门槛，不进 crossed 提示
     [["金币", coins, finishSnapshot.coins, [50, 100, 200]],
-     ["饮料", drinksRun, finishSnapshot.drinks, [9]],
      ["轮滑碾碎", skateSmashesRun, finishSnapshot.skateSmashes, [5]],
      ["擦身连击", bestCombo, finishSnapshot.bestCombo, [5, 8]]].forEach(([label, now, atFinish, thresholds]) => {
       thresholds.forEach((th) => { if ((atFinish || 0) < th && now >= th) crossed.push(label + " " + th); });
