@@ -182,10 +182,12 @@
       <div class="stat"><div class="v" id="total-lv">0</div><div class="k">升级总等级</div></div>
       <div class="stat"><div class="v" id="finish-pct">0%</div><div class="k">全程完成度</div></div>
     </div>
-    <!-- 无尽最佳 / 最佳完赛用时（T14）：读 save.bestEndless / save.bestTime，缺失显示 — -->
+    <!-- 无尽最佳 / 最佳完赛用时 / 累计局数（T14/Q10）：三格与上行对齐，
+         bestEndless ≤4219 不是无尽纪录显示 —，缺失同样显示 — -->
     <div class="stats-row" style="margin-top:10px">
       <div class="stat"><div class="v" id="best-endless">—</div><div class="k">♾️ 无尽最佳</div></div>
       <div class="stat"><div class="v" id="best-time">—</div><div class="k">⏱️ 最佳完赛用时</div></div>
+      <div class="stat"><div class="v" id="runs">0</div><div class="k">🏃 累计局数</div></div>
     </div>
   </section>
 
@@ -230,15 +232,18 @@ function fmtTime(s) {
   s = Math.max(0, Math.round(s));
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
-var save = { best: 0, points: 0, bestEndless: 0, bestTime: 0, up: { stamina: 0, speed: 0, luck: 0 } };
+var save = { best: 0, points: 0, runs: 0, bestEndless: 0, bestTime: 0, up: { stamina: 0, speed: 0, luck: 0 } };
 try {
   var raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
-  // clamp（M8）：存档被改坏/版本混搭时不显示离谱数字；等级按各自上限钳，总等级随之封顶 23
-  save.best = Math.min(999999, num(raw.best));
-  save.points = Math.min(99999999, num(raw.points));
+  // clamp 与 app.js 存档载入段同口径（Q10）：best≤4219、points≤999999、
+  // runs/bestEndless≤999999、bestTime≤99999；等级按各自上限钳，总等级封顶 23。
+  // 两页改上限必须同步改，分享文案才不会和游戏内对不上。
+  save.best = Math.min(4219, num(raw.best));
+  save.points = Math.min(999999, num(raw.points));
+  save.runs = Math.min(999999, num(raw.runs));
   save.bestEndless = Math.min(999999, num(raw.bestEndless));
   var bt = Number(raw.bestTime);
-  save.bestTime = isFinite(bt) && bt > 0 && bt <= 86400 ? bt : 0;
+  save.bestTime = isFinite(bt) && bt > 0 ? Math.min(99999, bt) : 0;
   if (raw.up) UPGRADES.forEach(function (u) { save.up[u.key] = Math.min(UP_MAX[u.key], num(raw.up[u.key])); });
 } catch (e) {}
 
@@ -254,7 +259,8 @@ document.getElementById("best").textContent = best;
 document.getElementById("points").textContent = save.points;
 document.getElementById("total-lv").textContent = totalLv;
 document.getElementById("finish-pct").textContent = Math.min(100, Math.floor(best / 4219 * 100)) + "%";
-document.getElementById("best-endless").textContent = save.bestEndless > 0 ? save.bestEndless + " m" : "—";
+document.getElementById("best-endless").textContent = save.bestEndless > 4219 ? save.bestEndless + " m" : "—";
+document.getElementById("runs").textContent = save.runs;
 document.getElementById("best-time").textContent = save.bestTime > 0 ? fmtTime(save.bestTime) : "—";
 document.getElementById("medal-now").textContent =
   best >= 4219 ? "🥇 已完赛全程马拉松，传说中的冒险者！"
@@ -308,6 +314,7 @@ document.getElementById("share-btn").addEventListener("click", function () {
   var text = "🎄 我在爱丽丝的圣诞马拉松最佳跑了 " + best + " 米" + medalText +
     (save.bestEndless > 4219 ? "，无尽模式最佳 " + save.bestEndless + " 米" : "") +
     (save.bestTime > 0 ? "，最佳完赛用时 " + fmtTime(save.bestTime) : "") +
+    (save.runs > 0 ? "，累计跑了 " + save.runs + " 局" : "") +
     "，升级总等级 Lv." + totalLv + "！你能跑多远？\n" +
     location.href.replace(/records\.html.*$/, "");
   function done(ok) { btn.textContent = ok ? "已复制，去群里晒吧！" : "复制失败，长按战绩手动复制"; }

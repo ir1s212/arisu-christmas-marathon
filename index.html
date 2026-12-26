@@ -50,15 +50,17 @@
 
     <p class="rotate-hint" id="rotate-hint">📱 横过来画面更大 · ⛶ 可全屏</p>
 
+    <!-- DOM 序 = 竖屏视觉序（触控行在上、工具行靠右在下，R4-3），Tab 序与视觉一致；
+         桌面工具行在上、横屏工具钮在右，均由 style.css 的 order 调整 -->
     <div class="controls">
+      <div class="touch-btns">
+        <button id="duck-btn" type="button">⬇ 躲避</button>
+        <button id="jump-btn" type="button">⬆ 跳跃</button>
+      </div>
       <div class="tool-btns">
         <button id="pause-btn" type="button" aria-label="暂停" title="暂停 / 继续">⏸ 暂停</button>
         <button id="sound-btn" type="button" aria-label="音效开，点击静音" title="音效开关">🔊 音效开</button>
         <button id="full-btn" type="button" aria-label="全屏" title="全屏">⛶ 全屏</button>
-      </div>
-      <div class="touch-btns">
-        <button id="duck-btn" type="button">⬇ 躲避</button>
-        <button id="jump-btn" type="button">⬆ 跳跃</button>
       </div>
     </div>
 

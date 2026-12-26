@@ -9,6 +9,11 @@
   --gold: #ffd94d;
   --mint: #a8e6b0;
   --red: #ff6b6b;
+  /* Q13：逻辑宽高唯一真相在 app.js，它把 --game-w/--game-h 写到 <html> 内联；
+     这里只给 JS 执行前的首帧默认值（900×360，与 canvas 属性一致）。
+     舞台 aspect-ratio 读变量，改逻辑宽只改 JS 一处，CSS 不再硬编码 560/360。 */
+  --game-w: 900;
+  --game-h: 360;
 }
 html { -webkit-text-size-adjust: 100%; }
 body {
@@ -93,13 +98,15 @@ h1 .title-accent { color: var(--gold); }
 }
 .game-shell:fullscreen .hud, .game-shell:-webkit-full-screen .hud {
   grid-area: hud; justify-content: flex-start; flex-wrap: nowrap;
-  margin: 0; font-size: 13px; align-self: center; height: 26px; overflow: hidden;
+  /* R4-11：字号降一档 + overflow 不藏，pill 实际高 ~22px 塞进 26px 行不裁边；
+     无尽五位数距离 + 三位数金币也不再顶进耐力列（横屏另藏「最佳」pill） */
+  margin: 0; font-size: 12px; align-self: center; height: auto; overflow: visible; min-width: 0; gap: 6px;
 }
-.game-shell:fullscreen .hud span, .game-shell:-webkit-full-screen .hud span { padding: 2px 10px; white-space: nowrap; }
-.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 15px; }
+.game-shell:fullscreen .hud span, .game-shell:-webkit-full-screen .hud span { padding: 2px 8px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 13px; }
 .game-shell:fullscreen .stamina-row, .game-shell:-webkit-full-screen .stamina-row {
   grid-area: stamina; width: 100%; max-width: none; min-width: 0; margin: 0;
-  align-self: center; font-size: 13px; height: 26px; flex-wrap: nowrap; /* overflow 不藏：低耐力光晕要溢出条外（R2-7） */
+  align-self: center; font-size: 12px; height: auto; flex-wrap: nowrap; /* overflow 不藏：低耐力光晕要溢出条外（R2-7） */
 }
 .game-shell:fullscreen .stage-wrap, .game-shell:-webkit-full-screen .stage-wrap {
   grid-area: stage; margin: 0 auto; align-self: center;
@@ -117,7 +124,7 @@ h1 .title-accent { color: var(--gold); }
   border-radius: 999px; box-shadow: 0 10px 24px rgba(0, 0, 0, .45);
 }
 .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls {
-  grid-area: controls; display: flex; align-items: center; gap: 12px;
+  grid-area: controls; display: flex; flex-direction: row; align-items: center; gap: 12px;
   width: min(900px, 100%); margin: 0 auto;
 }
 /* 工具钮与跳跃键拉开并加分隔（R3-7）：gap 12 + 分隔线 + padding 14，拇指砸跳跃不蹭暂停/全屏 */
@@ -194,6 +201,9 @@ h1 .title-accent { color: var(--gold); }
   /* 画面尽量占满：宽度吃满容器，但高度别顶出屏幕（预留标题/HUD/按钮约 360px（R3-5：实际 chrome 约 351px，1440×900 舞台 1350×540、跳跃键回首屏内）），900:360=2.5 */
   width: min(100%, max(320px, calc((100vh - 360px) * 2.5)));
   width: min(100%, max(320px, calc((100dvh - 360px) * 2.5)));
+  /* Q13/R4-14：比例跟 app.js 的 --game-w/--game-h 走（竖屏 560、其余 900；
+     若 JS 以后在断点带内插值逻辑宽，舞台比例自动跟随，不再两处手写同条件） */
+  aspect-ratio: var(--game-w) / var(--game-h);
   margin: 0 auto;
 }
 .stage-wrap:fullscreen, .stage-wrap:-webkit-full-screen {
@@ -221,7 +231,11 @@ h1 .title-accent { color: var(--gold); }
 .rotate-hint { display: none; }
 .dom-toast[hidden] { display: none; }
 canvas {
-  display: block; width: 100%; height: auto;
+  display: block; width: 100%; height: 100%;
+  /* 短屏舞台被 max-height/宽度公式压矮时 contain 保比例不拉伸（R4-14）；
+     正常比例一致时无作用。backing store 的 DPR 封顶在 app.js fitCanvas（R4-14 另一半），
+     CSS 侧不做 pixelated，emoji 平滑缩放比锯齿更可读。 */
+  object-fit: contain;
   /* 与首帧黄昏天空同色（theme.js 0m 关键帧紫橙 + 雪地），加载不闪景（R2-14） */
   background: linear-gradient(180deg, #2b2d5c 0%, #7a4a6e 40%, #f0965a 71.8%, #eef5fc 72.2%, #cfdff0 100%);
   touch-action: none;
@@ -300,10 +314,12 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 
 /* ---- 触控区：主行只有躲避+跳跃，工具钮独立小行（视觉7）；桌面封顶 760px（视觉12） ---- */
 .controls {
+  display: flex; flex-direction: column;
   width: min(760px, 100%, max(320px, calc((100vh - 360px) * 2.5)));
   width: min(760px, 100%, max(320px, calc((100dvh - 360px) * 2.5)));
   margin: 10px auto 0;
 }
+.controls .tool-btns { order: -1; } /* 桌面：工具小行在触控行上方（DOM 里 touch 在前，保 Tab 序） */
 .tool-btns {
   display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px;
 }
@@ -363,21 +379,47 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .medals { color: var(--gold); min-height: 22px; margin: 14px 0 0; font-weight: 600; }
 footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
 
-/* ---- 成就墙：desc 提字号，解锁日期手机可见（视觉17） ----
-   achievements.js 把「desc（已解锁 日期）」只写在 title 里、desc 另有一个 div；
-   这里隐藏那个 div，改用 ::after 把 title 整句显示出来，日期就不用长按/悬停了。
-   R2-8 纯 CSS 抑制重复：pointer-events:none 让悬停 tooltip 不再把同一句弹第二遍
-   （卡片本就不可交互）。残留需 JS 修：title 仍在 DOM，读屏可能把 title 与
-   ::after 生成内容各读一遍；nth-child(3) 位置耦合也还在。JS 侧渲染 desc+日期
-   两个元素并去掉 title 里的 desc 后，删掉这整段 hack。 */
-.ach-card { overflow-wrap: anywhere; pointer-events: none; }
-.ach-card > div:nth-child(3) { display: none; }
-.ach-card::after {
-  content: attr(title);
-  display: block; margin-top: 2px;
-  font-size: 12px; line-height: 1.5;
+/* ---- 成就墙（R4-12 hack 根治的 CSS 侧）----
+   achievements.js 渲染真实 DOM（图标/名称/desc/奖励·日期各一个元素，不再靠
+   title+::after 拼句、也不再 nth-child 藏元素），布局全归这里：
+   桌面 auto-fill 多列竖卡；手机双列横卡（图标左、文字右），22 张约 11 行×86px，
+   比旧 3 列×163px 的一面墙短约四分之一。类名约定：.ach-head/.ach-grid/.ach-card
+   及卡内 .ach-icon/.ach-name/.ach-desc/.ach-meta（无类名的子 div 按序兜底同款）。 */
+#achievements .ach-head { font-weight: 700; margin: 0 0 10px; text-align: center; }
+.ach-grid {
+  display: grid !important; /* 压过 JS 可能残留的 inline flex */
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px; justify-content: stretch;
 }
-.ach-locked { opacity: .85 !important; }
+.ach-card {
+  width: auto !important; min-width: 0; /* 压过 inline width:112px，列宽归 grid */
+  padding: 12px 10px; border-radius: 14px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  overflow-wrap: anywhere;
+}
+.ach-unlocked { background: #fdf6e3; color: #3a3325; border: 2px solid #f2b93c; }
+.ach-locked { background: #10233a; color: #a9c2da; border: 2px solid #33506f; opacity: .85; }
+.ach-card .ach-icon, .ach-card > div:nth-child(1) { font-size: 26px; line-height: 1.3; }
+.ach-card .ach-name, .ach-card > div:nth-child(2) { font-size: 13px; font-weight: 700; line-height: 1.35; }
+.ach-card .ach-desc, .ach-card > div:nth-child(3) { font-size: 12px; line-height: 1.45; }
+.ach-card .ach-meta, .ach-card .ach-reward, .ach-card .ach-date, .ach-card > div:nth-child(4) {
+  font-size: 11px; line-height: 1.4; opacity: .78; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  /* 手机双列紧凑横卡：图标占左列跨行，名称/desc/meta 左对齐叠右列 */
+  .ach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ach-card {
+    display: grid; grid-template-columns: 34px minmax(0, 1fr);
+    column-gap: 8px; row-gap: 1px; align-items: center;
+    text-align: left !important; padding: 9px 10px !important; /* 压 inline 居中/内边距（伙伴去 inline 后无害） */
+  }
+  .ach-card .ach-icon, .ach-card > div:nth-child(1) {
+    grid-row: 1 / span 3; font-size: 23px; text-align: center;
+  }
+  .ach-card .ach-name, .ach-card > div:nth-child(2) { align-self: end; }
+  .ach-card .ach-meta, .ach-card .ach-reward, .ach-card .ach-date,
+  .ach-card > div:nth-child(4) { align-self: start; }
+}
 
 /* ---- 移动端 ---- */
 @media (max-width: 560px) {
@@ -396,18 +438,22 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .stamina-row { margin-bottom: 8px; }
   #buffs { top: 6px; left: 6px; font-size: 13px; padding: 3px 8px; }
   .stage-wrap { border-radius: 16px; }
-  /* W560 后竖屏舞台 378×243（R3-1 还账）：正文回 13px、按钮回 ≥44px。
-     完赛三钮改两行：无尽整行主按钮在上（order -1 保险，DOM 本就第一），
-     开始/分享并排在下，文字不再溢出压邻居；无尽 hidden 时就是原来双钮一行。 */
-  .overlay { padding: 6px 10px; gap: 4px; overflow-y: auto; }
-  .overlay h2 { font-size: 18px; line-height: 1.25; margin-bottom: 2px; }
-  .overlay p { font-size: 13px; line-height: 1.45; margin: 0 0 6px; max-width: 100%; }
+  /* R4-1 完赛 overlay 竖屏不滚（舞台 378×243）：正文压到 12.5px/1.38，
+     三钮改单行（无尽 DOM 第一、flex 最宽仍是主选择），省下两行按钮的 ~52px。
+     满配账：padding 10 + 标题 ~20 + 正文 8 行×17.3≈138 + 按钮 44 + 间距 ≈218 < 243，
+     标题/正文/三钮同屏；overflow-y:auto 只作大字体/短屏的安全网。 */
+  .overlay { padding: 5px 8px; gap: 2px; overflow-y: auto; }
+  .overlay h2 { font-size: 17px; line-height: 1.2; margin-bottom: 0; }
+  .overlay p { font-size: 12.5px; line-height: 1.38; margin: 0 0 4px; max-width: 100%; }
   .items-line { display: none; }
-  .overlay-actions { gap: 8px; flex-wrap: wrap; }
-  .overlay-actions button { min-height: 44px; }
-  .endless-btn { order: -1; flex: 1 1 100%; min-height: 48px; font-size: 18px; padding: 10px 12px; }
-  #start-btn { flex: 1 1 0; min-width: 0; max-width: none; font-size: 16px; padding: 10px; white-space: nowrap; }
-  #share-btn { flex: 1.35 1 0; min-width: 0; padding: 10px 8px; font-size: 14px; white-space: nowrap; }
+  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  .overlay-actions button {
+    min-height: 44px; min-width: 0; padding: 8px 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 14px; }
+  #start-btn { flex: .9 1 0; max-width: none; font-size: 15px; }
+  #share-btn { flex: 1.15 1 0; font-size: 13px; }
   .controls { margin-top: 8px; }
   .touch-btns { gap: 8px; }
   .touch-btns button { font-size: 17px; }
@@ -420,11 +466,8 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 @media (orientation: portrait) and (max-width: 600px) {
   .garland, .sub { display: none; }
   h1 { margin-bottom: 6px; }
-  /* W560 竖屏裁视野（与 app.js 约定同一媒体条件 (orientation: portrait) and (max-width: 600px)
-     切逻辑宽 W=560）：舞台宽吃满 378、高按 560/360 变 243，玩家 21.8→35px。
-     canvas 高度跟满容器，app.js 切 W 后 backing 560×360 与容器同比例不拉伸。 */
-  .stage-wrap { aspect-ratio: 560 / 360; }
-  .stage-wrap canvas { height: 100%; }
+  /* W560 竖屏裁视野：逻辑宽切换条件在 app.js（portrait 且 ≤600px → W=560），
+     舞台宽吃满 378、高按 var(--game-w)/var(--game-h) 变 243，玩家 35px（Q13）。 */
   /* 竖屏 chrome 瘦身（R3-12）：hint 一行化（文案已缩短 + nowrap 兜底），
      占位从 ~46px 降到一行 ~27px；静态行样式覆盖基础 toast 定位 */
   .rotate-hint {
@@ -437,11 +480,66 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
      hidden 属性；这里 [hidden] 仍占位只藏字，controls 不上下跳。
      JS 没切时提示常驻占位（兜底），布局同样不跳。 */
   .rotate-hint[hidden] { display: block; visibility: hidden; }
-  /* 工具钮并进按钮行右侧（R3-12 省一整行 52px，同横屏布局），
-     与跳跃键之间 gap 12 + 分隔线 + padding 14（R3-7 防误触） */
-  .controls { display: flex; align-items: center; gap: 12px; }
-  .touch-btns { order: 1; flex: 1; width: auto; }
-  .tool-btns { order: 2; margin: 0; border-left: 1px solid var(--line); padding-left: 14px; }
+  /* R4-3：工具钮不再挤按钮行——触控行整宽（跳跃 flex 1.6 ≈228px，旧 120px），
+     工具钮独立一行靠右排在触控行下方。竖屏不缺高度（R4-10），缺的是跳跃键宽度；
+     工具钮与跳跃键上下分行，误触面也比同行分隔线更小。 */
+  .controls { display: flex; flex-direction: column; width: 100%; margin-top: 8px; }
+  .touch-btns { order: 1; width: 100%; }
+  .tool-btns { order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0; }
+}
+
+/* R4-10 竖屏高度利用：整组下沉拇指区。窗口模式 game-shell 撑满首屏
+   （升级区在折线下），HUD margin-top:auto 把整组推到底，controls 底边
+   约在屏高-32px（390×844 时 ≈812），不再悬在上半屏/居中悬空。
+   高屏（≥700px）把彩灯+sub 请回来填顶部空白；601–699px 只下沉不加 chrome。 */
+@media (orientation: portrait) and (max-width: 600px) and (min-height: 601px) {
+  .game-shell { display: flex; flex-direction: column; min-height: calc(100dvh - 76px); }
+  .game-shell .hud { margin-top: auto; }
+}
+@media (orientation: portrait) and (max-width: 600px) and (min-height: 700px) {
+  .garland { display: flex; }
+  .sub { display: block; }
+  .game-shell { min-height: calc(100dvh - 176px); } /* sub 窄屏折 3 行也留余量，controls 不出折线 */
+}
+/* R4-14 短竖屏（分屏 ~390×400）：舞台按剩余高度收宽，controls 不出折线；
+   工具钮/触控键同步收一档。overlay 在矮舞台里允许滚、按钮钉底不丢。 */
+@media (orientation: portrait) and (max-width: 600px) and (max-height: 600px) {
+  h1 { font-size: 18px; margin-bottom: 2px; }
+  .hud { margin-bottom: 4px; }
+  .stamina-row { margin-bottom: 4px; }
+  .stage-wrap { width: min(100%, max(220px, calc((100dvh - 268px) * 1.5556))); }
+  .rotate-hint { margin-top: 4px; font-size: 12px; }
+  .controls { margin-top: 4px; }
+  .touch-btns button { height: 52px; }
+  .tool-btns { margin-top: 4px; }
+  .tool-btns button { width: 38px; height: 38px; flex-basis: 38px; }
+  .tool-btns button::before { line-height: 34px; }
+  .overlay-actions { position: sticky; bottom: 0; padding: 4px 0 2px; background: rgba(8, 18, 32, .72); border-radius: 12px; }
+}
+/* R4-14 断点过渡带 601–720px 竖屏（折叠屏/平板分屏）：chrome 沿用竖屏布局
+   （overlay 压缩、工具钮独立行、提示静态行），不随 600/601 一刀切跳变；
+   舞台比例读 --game-w，若 app.js 在带内插值逻辑宽，舞台高随之连续变化。 */
+@media (orientation: portrait) and (min-width: 601px) and (max-width: 720px) {
+  .garland, .sub { display: none; }
+  .overlay { padding: 6px 10px; gap: 2px; overflow-y: auto; }
+  .overlay h2 { font-size: 18px; line-height: 1.2; margin-bottom: 0; }
+  .overlay p { font-size: 13px; line-height: 1.4; margin: 0 0 4px; }
+  .items-line { display: none; }
+  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  .overlay-actions button { min-height: 44px; min-width: 0; padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 15px; }
+  #start-btn { flex: .9 1 0; font-size: 16px; }
+  #share-btn { flex: 1.15 1 0; font-size: 14px; }
+  .rotate-hint {
+    display: block; position: static; transform: none; max-width: none;
+    padding: 0; background: none; border: none; border-radius: 0; box-shadow: none;
+    font-size: 13px; line-height: 1.45; margin-top: 8px; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .rotate-hint[hidden] { display: block; visibility: hidden; }
+  .controls { flex-direction: column; width: min(640px, 100%); margin-top: 8px; }
+  .touch-btns { order: 1; width: 100%; }
+  .tool-btns { order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0; }
 }
 
 /* ---- 手机横屏（矮屏）：藏标题区，HUD/耐力并一行，舞台尽量吃满高度（视觉15） ----
@@ -472,14 +570,17 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   }
   .hud {
     grid-area: hud; justify-content: flex-start; flex-wrap: nowrap;
-    margin: 0; font-size: 13px; align-self: center;
+    margin: 0; font-size: 12px; align-self: center; min-width: 0; gap: 6px;
   }
-  .hud span { padding: 3px 10px; }
-  .hud strong { font-size: 15px; }
-  .stamina-row { grid-area: stamina; width: 100%; max-width: none; margin: 0; font-size: 13px; align-self: center; }
+  /* R4-11：横屏藏「最佳」pill（局中看最佳没用，records 页有），
+     距离 10000m+金币 999 两 pill 约 175px，HUD 列 ~298px 不再溢出压耐力列 */
+  .hud span:last-child { display: none; }
+  .hud span { padding: 2px 8px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .hud strong { font-size: 13px; }
+  .stamina-row { grid-area: stamina; width: 100%; max-width: none; margin: 0; font-size: 12px; align-self: center; }
   .stage-wrap { grid-area: stage; width: 100%; }
   .controls {
-    grid-area: controls; display: flex; align-items: center; gap: 12px;
+    grid-area: controls; display: flex; flex-direction: row; align-items: center; gap: 12px;
     width: 100%; margin: 0;
   }
   .touch-btns { order: 1; flex: 1; width: auto; }
@@ -487,35 +588,41 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   #jump-btn { font-size: 18px; }
   /* R3-7：跳跃键与暂停钮之间 gap 12 + 分隔线 + padding 14，误触面拉开 */
   .tool-btns { order: 2; margin: 0; border-left: 1px solid var(--line); padding-left: 14px; }
-  .overlay { padding: 8px 12px; overflow-y: auto; }
-  .overlay p { font-size: 13px; line-height: 1.5; margin-bottom: 8px; }
+  .overlay { padding: 6px 12px; gap: 2px; overflow-y: auto; }
+  .overlay h2 { font-size: 18px; line-height: 1.2; margin-bottom: 0; }
+  .overlay p { font-size: 12.5px; line-height: 1.4; margin-bottom: 4px; }
+  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  .overlay-actions button { min-height: 44px; min-width: 0; padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 15px; }
+  #start-btn { flex: .9 1 0; font-size: 16px; }
+  #share-btn { flex: 1.15 1 0; font-size: 14px; }
   .upgrades { margin-top: 18px; }
 }
 
-/* ---- 竖屏全屏：整组居中，不做大空壳（R3-6） ----
-   W560 后舞台 378×243；HUD/耐力贴舞台上方、按钮贴舞台下方，四行整组垂直居中，
-   空白只留上下两端，不再 HUD 贴顶、按钮贴底、中间隔 238px。 */
+/* ---- 竖屏全屏：整组下沉拇指区（R4-10，取代 R3-6 居中悬空） ----
+   align-content:end，controls 底边贴屏底安全区上方，空白留顶部；
+   工具钮独立一行靠右（R4-3），跳跃键整行宽。 */
 @media (orientation: portrait) {
   .game-shell:fullscreen, .game-shell:-webkit-full-screen {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto auto auto;
     grid-template-areas: "hud" "stamina" "stage" "controls";
-    align-content: center; row-gap: 10px;
+    align-content: end; row-gap: 10px;
     padding:
       calc(12px + env(safe-area-inset-top))
       calc(6px + env(safe-area-inset-right))
-      calc(12px + env(safe-area-inset-bottom))
+      calc(18px + env(safe-area-inset-bottom))
       calc(6px + env(safe-area-inset-left));
   }
   .game-shell:fullscreen .hud, .game-shell:-webkit-full-screen .hud { justify-content: center; height: auto; }
   .game-shell:fullscreen .stamina-row, .game-shell:-webkit-full-screen .stamina-row { height: auto; }
   .game-shell:fullscreen .stage-wrap, .game-shell:-webkit-full-screen .stage-wrap { align-self: center; }
   .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls {
-    display: flex; align-items: center; gap: 12px; width: 100%;
+    display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 100%;
   }
-  .game-shell:fullscreen .touch-btns, .game-shell:-webkit-full-screen .touch-btns { order: 1; flex: 1; width: auto; }
+  .game-shell:fullscreen .touch-btns, .game-shell:-webkit-full-screen .touch-btns { order: 1; flex: none; width: 100%; }
   .game-shell:fullscreen .tool-btns, .game-shell:-webkit-full-screen .tool-btns {
-    order: 2; margin: 0; border-left: 1px solid var(--line); padding-left: 14px;
+    order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0;
   }
   .game-shell:fullscreen .touch-btns button, .game-shell:-webkit-full-screen .touch-btns button { height: 64px; }
   /* rotate-hint 的 toast 定位在全屏基础规则里（R3-4），这里只保证默认藏着 */

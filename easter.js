@@ -117,6 +117,7 @@
     var lastSeqAt = 0;         // 上一个序列按键时刻（超时清空）
     var seqBeganIdle = false;  // 本条序列是否在未开局时起头（Konami 蓄力判定，M10）
     var lastDist = 0;
+    var lastW = 900;           // 最近一次 draw 的逻辑宽（update 里烟花位置按它算，R4-6）
     // ---- 发奖门控状态：只有 running && !paused 才发金币/耐力 ----
     var runActive = false;     // onStart 置 true，onGameOver/onEnd 置 false，update 同步校正
     var pausedNow = false;     // onPause/onResume 或 update(state.paused) 同步
@@ -344,7 +345,7 @@
           crossed1225 = true;
           addCoins(25);
           showBanner("🎄 12·25 圣诞快乐！🎄", "1225 米纪念奖励：金币 +25", 3.6);
-          burst(450, 120, 70, PARTY);
+          burst(lastW / 2, 120, 70, PARTY);
           discover("m1225", "1225 米的祝福");
           [659, 784, 988, 1319].forEach(function (f, i) {
             setTimeout(function () { beep(f, 0.2, "triangle", 0.08); }, i * 120);
@@ -354,7 +355,7 @@
         if (state.running && !pausedNow && !crossed4219 && lastDist < 4219 && dist >= 4219) {
           crossed4219 = true;
           showBanner("🥇 全程马拉松完赛！🥇", "4219 米，传说中的冒险者", 4);
-          burst(300, 110, 60, PARTY); burst(600, 90, 60, PARTY);
+          burst(lastW / 3, 110, 60, PARTY); burst(lastW * 2 / 3, 90, 60, PARTY);
         }
         lastDist = dist;
 
@@ -362,7 +363,7 @@
         var coins = state.coins || 0;
         if (state.running && !pausedNow && coins >= 100 && !coinMarks[100]) {
           coinMarks[100] = true;
-          burst(450, 60, 80, ["#ffd94d", "#ffe98a", "#ffffff"]);
+          burst(lastW / 2, 60, 80, ["#ffd94d", "#ffe98a", "#ffffff"]);
           if (!discover("coins100", "百枚金币")) flash("🪙 100 枚金币！金币雨！");
         }
 
@@ -381,82 +382,113 @@
       draw: function (ctx, state) {
         state = state || {};
         var W = state.W || 900, H = state.H || 360, GROUND = state.GROUND || H * 0.72;
+        lastW = W;
         var player = state.player || { x: 130, y: GROUND, ducking: false, runPhase: 0 };
         var now = (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000;
 
+        // Q8：每处 save 都配 try/finally restore——绘制中途抛错（老浏览器
+        // 缺 ellipse 等）也不许把 shadowBlur/alpha/transform 泄漏进后续帧。
         // 彩虹光环：盖在原浅绿光环位置（player.y-76-bob，与 app.js 一致）
         if (rainbowT > 0) {
           var bob = player.y >= GROUND && !player.ducking
             ? Math.abs(Math.sin(player.runPhase || 0)) * 7 : 0;
           var hue = Math.floor((now * 160) % 360);
           ctx.save();
-          ctx.strokeStyle = "hsl(" + hue + ", 90%, 65%)";
-          ctx.lineWidth = 6;
-          ctx.shadowColor = "hsl(" + hue + ", 90%, 65%)";
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          ctx.ellipse(player.x, player.y - 76 - bob, 20, 7.5, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          // 光环星尘
-          ctx.shadowBlur = 0;
-          ctx.font = "15px serif";
-          for (var i = 0; i < 5; i++) {
-            var a = now * 3 + i * (Math.PI * 2 / 5);
-            ctx.fillText("✨", player.x + Math.cos(a) * 34 - 7,
-              player.y - 58 - bob + Math.sin(a) * 16);
-          }
-          ctx.restore();
+          try {
+            ctx.strokeStyle = "hsl(" + hue + ", 90%, 65%)";
+            ctx.lineWidth = 6;
+            ctx.shadowColor = "hsl(" + hue + ", 90%, 65%)";
+            ctx.shadowBlur = 16;
+            ctx.beginPath();
+            if (ctx.ellipse) {
+              ctx.ellipse(player.x, player.y - 76 - bob, 20, 7.5, 0, 0, Math.PI * 2);
+            } else {
+              // ellipse 回退（Q8，与 app 光环同口径）：压扁的圆弧凑椭圆；
+              // 路径在变换下建成，restore 后描边线宽恢复均匀
+              ctx.save();
+              try {
+                ctx.translate(player.x, player.y - 76 - bob);
+                ctx.scale(1, 7.5 / 20);
+                ctx.arc(0, 0, 20, 0, Math.PI * 2);
+              } finally { ctx.restore(); }
+            }
+            ctx.stroke();
+            // 光环星尘
+            ctx.shadowBlur = 0;
+            ctx.font = "15px serif";
+            for (var i = 0; i < 5; i++) {
+              var a = now * 3 + i * (Math.PI * 2 / 5);
+              ctx.fillText("✨", player.x + Math.cos(a) * 34 - 7,
+                player.y - 58 - bob + Math.sin(a) * 16);
+            }
+          } finally { ctx.restore(); }
         }
 
-        // 驯鹿陪跑：跟在玩家身后偏下，跑动起伏 + 鼻子发光
+        // 雪人朋友（蹲伏彩蛋触发后本局常驻）：R4-6 挪到玩家身后——原先
+        // 在身前 player.x+58 与地面障碍同 emoji、同高度，余光里就是个
+        // 障碍；身后小一号（36px）跟跑，和驯鹿排成陪跑队。先画雪人，
+        // 驯鹿在更外侧后画（两者同场时驯鹿在前层）。
+        if (snowmanShown) {
+          ctx.save();
+          try {
+            ctx.font = "36px serif";
+            ctx.fillText("⛄", Math.max(4, player.x - 64), GROUND);
+          } finally { ctx.restore(); }
+        }
+
+        // 驯鹿陪跑：跟在玩家身后偏下，跑动起伏 + 鼻子发光。
+        // R4-6：x 按 player.x 收（竖屏 player.x=100 时原 player.x-96=4
+        // 贴左边缘）；-128 在 W900 是 x=2、W560 钳到 2，都不贴死边缘外，
+        // 与雪人（player.x-64）错开一格。
         if (reindeerT > 0) {
           var rbob = Math.abs(Math.sin(now * 9)) * 9;
+          var deerX = Math.max(2, player.x - 128);
           ctx.save();
-          ctx.font = "46px serif";
-          ctx.fillText("🦌", player.x - 96, GROUND - rbob);
-          ctx.fillStyle = "rgba(255,70,70,.9)";
-          ctx.beginPath();
-          ctx.arc(player.x - 96 + 40, GROUND - rbob - 34, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-
-        // 雪人朋友（蹲伏彩蛋触发后本局常驻）
-        if (snowmanShown) {
-          ctx.font = "38px serif";
-          ctx.fillText("⛄", player.x + 58, GROUND);
+          try {
+            ctx.font = "46px serif";
+            ctx.fillText("🦌", deerX, GROUND - rbob);
+            ctx.fillStyle = "rgba(255,70,70,.9)";
+            ctx.beginPath();
+            ctx.arc(deerX + 40, GROUND - rbob - 34, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+          } finally { ctx.restore(); }
         }
 
         // 粒子（彩纸/烟花/金币雨）
         particles.forEach(function (p) {
           ctx.save();
-          ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
-          ctx.fillStyle = p.color;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-          ctx.restore();
+          try {
+            ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+            ctx.fillStyle = p.color;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+          } finally { ctx.restore(); }
         });
 
-        // 横幅：淡入淡出 + 轻微缩放感
+        // 横幅：淡入淡出 + 轻微缩放感。R4-6：宽按 W 动态——写死 560 在
+        // W560 正好满幅贴边；min(560, W-32) 两侧各留 16，字号随宽等比收。
         if (banner) {
           var k = Math.min(1, banner.t / 0.35, (banner.dur - banner.t) / 0.5);
+          var bw = Math.min(560, W - 32), bh = banner.sub ? 96 : 68;
+          var titlePx = Math.max(24, Math.round(32 * bw / 560));
+          var subPx = Math.max(14, Math.round(17 * bw / 560));
           ctx.save();
-          ctx.globalAlpha = Math.max(0, k);
-          ctx.fillStyle = "rgba(10,26,18,.72)";
-          var bw = 560, bh = banner.sub ? 96 : 68;
-          ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(W / 2 - bw / 2, 78, bw, bh, 18);
-          else ctx.rect(W / 2 - bw / 2, 78, bw, bh);
-          ctx.fill();
-          ctx.strokeStyle = "#ffd94d"; ctx.lineWidth = 3; ctx.stroke();
-          ctx.textAlign = "center";
-          ctx.fillStyle = "#fff6d8";
-          ctx.font = "bold 32px sans-serif";
-          ctx.fillText(banner.text, W / 2, 78 + 44);
-          if (banner.sub) {
-            ctx.fillStyle = "#cfe8d4"; ctx.font = "17px sans-serif";
-            ctx.fillText(banner.sub, W / 2, 78 + 74);
-          }
-          ctx.restore();
+          try {
+            ctx.globalAlpha = Math.max(0, k);
+            ctx.fillStyle = "rgba(10,26,18,.72)";
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(W / 2 - bw / 2, 78, bw, bh, 18);
+            else ctx.rect(W / 2 - bw / 2, 78, bw, bh);
+            ctx.fill();
+            ctx.strokeStyle = "#ffd94d"; ctx.lineWidth = 3; ctx.stroke();
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#fff6d8";
+            ctx.font = "bold " + titlePx + "px sans-serif";
+            ctx.fillText(banner.text, W / 2, 78 + 44);
+            if (banner.sub) {
+              ctx.fillStyle = "#cfe8d4"; ctx.font = subPx + "px sans-serif";
+              ctx.fillText(banner.sub, W / 2, 78 + 74);
+            }
+          } finally { ctx.restore(); }
         }
       },
 

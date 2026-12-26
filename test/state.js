@@ -23,16 +23,22 @@ function boot(storage, opts) {
   const g = { window: null, devicePixelRatio: 2, document: null, localStorage: null,
     // opts.portrait: 窄竖屏媒体查询命中（W560）；其余（含 reduced-motion）不命中
     matchMedia: (q) => ({ matches: !!(opts.portrait && String(q).includes("portrait")) }),
-    addEventListener(t, f) { (g._winH = g._winH || {})[t] = f; }, requestAnimationFrame: () => 1,
+    // Q11：window handler 数组 + capture 标记，派发按浏览器顺序（capture 先、bubble 后），
+    // 不再单槽覆盖——app keydown 与 easter capture keydown 必须两个都真跑到
+    addEventListener(t, f, capture) { ((g._winH = g._winH || {})[t] = g._winH[t] || []).push({ f, capture: !!capture }); },
+    requestAnimationFrame: () => 1,
     navigator: {}, els, console, process, performance, setTimeout, clearTimeout, setInterval, clearInterval };
   g.window = g;
-  // continue-btn/endless-btn 忠实 DOM：index.html 无此按钮，未动态创建前返回 null（测真创建路径）
-  g.document = { getElementById: (id) => (id === "continue-btn" || id === "endless-btn")
+  // 忠实 DOM（Q11）：index.html 静态有 endless-btn（hidden、class=endless-btn、排第一），
+  // 没有 continue-btn（那是 app 动态兜底路径）。测生产静态路径，不再测动态创建冒充。
+  g.document = { getElementById: (id) => id === "continue-btn"
       ? (els[id] || null) : (els[id] || (els[id] = makeEl(id))),
     createElement: () => makeEl("x"), addEventListener() {}, hidden: false,
     documentElement: makeEl("html"),
     querySelector: (sel) => els[sel] || (els[sel] = makeEl(sel)) };
   els["game"] = Object.assign(makeEl("game"), { width: 900, height: 360, getContext: () => ctxStub });
+  els["endless-btn"] = Object.assign(makeEl("endless-btn"), { hidden: true, textContent: "♾️ 继续无尽模式" });
+  els["endless-btn"]._cls["endless-btn"] = true;
   g.localStorage = { _: Object.assign({}, storage), getItem(k) { return this._[k] || null; }, setItem(k, v) { this._[k] = v; } };
   const vm = require("vm");
   const code = ["achievements.js", "easter.js", "music.js", "theme.js", "app.js"]
@@ -117,6 +123,11 @@ assert(g.eval("save.points") === pts, "gameOver reentry guard");
 
 // ---- Round2 回归 ----
 const fire = (g, id, type, ev) => g.els[id]._h[type](Object.assign({ preventDefault() {} }, ev || {}));
+// window 事件真派发（Q11）：capture handler 先、bubble 后，与浏览器一致
+const fireWindow = (g, type, ev) => {
+  const hs = (g._winH[type] || []).slice().sort((a, b) => (b.capture ? 1 : 0) - (a.capture ? 1 : 0));
+  hs.forEach((h) => h.f(Object.assign({ preventDefault() {} }, ev || {})));
+};
 
 // N1 静音持久化初始化刷按钮 DOM
 g = boot({ "arisu-marathon-muted": "1" });
@@ -186,9 +197,10 @@ assert(g.eval("combo") === 1, "snowball near-miss after clearing hit width");
 g = boot({}); g.eval("start(); itemsSinceDrink = DRINK_PITY; spawnItem();");
 assert(g.eval("items[items.length-1].emoji") === "🥤", "drink pity forces drink");
 assert(g.eval("items[items.length-1].y") === g.eval("GROUND - 50"), "pity drink at standing height");
-assert(g.eval("itemsSinceDrink") === 0, "pity counter resets on drink spawn");
+assert(g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "U5: pity counter NOT reset on drink spawn");
 g.eval("stamina = 50; items = [{x: player.x, y: player.y - 34, emoji: '🥤'}]; update(0.001);");
 assert(Math.abs(g.eval("stamina") - (50 + g.eval("DRINK_STAMINA"))) < 0.1, "drink stamina value: " + g.eval("stamina"));
+assert(g.eval("itemsSinceDrink") === 0, "U5: pity counter resets only when drink is drunk");
 
 // T11 磁铁每吸 6 币 +1 耐力（帽子双倍不计入计数）
 g = boot({}); g.eval("start(); magnetT = 8; magnetCoins = 5; stamina = 50; coinList = [{x: player.x, y: player.y - 34}]; update(0.001);");
@@ -220,9 +232,11 @@ assert(g.eval("jumpBufferT") > 0, "jump buffered when jumps exhausted");
 g.eval("update(0.016)");
 assert(g.eval("player.jumps") === 1 && g.eval("player.vy") < 0, "buffered jump fires on landing");
 
-// R13 速度 Lv.5 文案如实
+// R13 速度减耗文案如实：-3%/级，Lv.5 未满、Lv.8 才满（6–8 级仍有收益）
 g = boot({}); g.eval("save.up.speed = 5; save.points = 9999; renderUpgrades();");
-assert(g.els["up-speed"].innerHTML.includes("减耗已满"), "speed lv5 desc honest");
+assert(g.els["up-speed"].innerHTML.includes("-3%/级") && !g.els["up-speed"].innerHTML.includes("减耗已满"), "speed lv5 desc: -3%/lv not maxed");
+g.eval("save.up.speed = 8; renderUpgrades();");
+assert(g.els["up-speed"].innerHTML.includes("减耗已满"), "speed lv8 desc: reduction maxed at -24%");
 
 // 经济：成本二次 + 积分距离主导
 g = boot({});
@@ -279,24 +293,27 @@ assert(achStore.unlocked["no-hit-finish"], "no-hit-finish survives endless hit (
 assert(g.els["overlay-text"].innerHTML.includes("无尽段增量积分"), "final overlay shows endless increment");
 assert(g.els["overlay-text"].innerHTML.includes("无尽最佳") && g.els["overlay-text"].innerHTML.includes("最佳完赛用时"), "final overlay shows records");
 
-// M2+T3+R3-1 pendingFinish 防误触 + 禁买 handler + 无尽按钮 class/动态创建
+// M2+T3+R3-1 pendingFinish 防误触 + 禁买 handler + 静态 endless-btn（Q11 生产路径）
 g = boot({});
-assert(!g.els["continue-btn"], "continue-btn absent before dynamic creation (faithful DOM)");
+assert(g.els["endless-btn"] && g.els["endless-btn"].hidden === true, "static endless-btn present+hidden at load (faithful DOM)");
+assert(!g.els["continue-btn"], "no continue-btn in static DOM");
+assert((g._winH.keydown || []).length >= 2, "Q11: app+easter keydown handlers both registered: " + (g._winH.keydown || []).length);
+assert((g._winH.keydown || []).some((h) => h.capture) && (g._winH.keydown || []).some((h) => !h.capture), "Q11: capture+bubble keydown both present");
 g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
 assert(g.eval("pendingFinish") === true, "pendingFinish for misclick tests");
-assert(g.els["continue-btn"] && g.els["continue-btn"]._cls["continue-btn"] && g.els["continue-btn"]._cls["endless-btn"], "continue-btn has CSS classes");
+assert(g.els["endless-btn"].hidden === false && g.els["endless-btn"]._cls["continue-btn"] && g.els["endless-btn"]._cls["endless-btn"], "static endless-btn shown with CSS classes at finish");
 g.eval("save.points = 500; renderUpgrades();");
 assert(g.els["up-stamina"].disabled === true, "upgrades disabled in pendingFinish");
 g.els["up-stamina"]._h.click({ preventDefault() {} });
 assert(g.eval("save.up.stamina") === 0 && g.eval("save.points") === 500, "pendingFinish upgrade handler refuses");
-g._winH.keydown({ code: "Space", preventDefault() {}, target: null });
-assert(g.eval("pendingFinish") === true && g.eval("running") === false, "space does not restart in pendingFinish");
-g._winH.keydown({ code: "ArrowUp", preventDefault() {}, target: null });
-assert(g.eval("pendingFinish") === true && g.eval("running") === false, "ArrowUp/Konami does not restart in pendingFinish");
+fireWindow(g, "keydown", { code: "Space", target: null });
+assert(g.eval("pendingFinish") === true && g.eval("running") === false, "space does not restart in pendingFinish (dual-handler dispatch)");
+fireWindow(g, "keydown", { code: "ArrowUp", target: null });
+assert(g.eval("pendingFinish") === true && g.eval("running") === false, "ArrowUp/Konami does not restart in pendingFinish (dual-handler dispatch)");
 fire(g, "jump-btn", "pointerdown", { button: 0 });
 assert(g.eval("pendingFinish") === true && g.eval("running") === false, "jump-btn does not restart in pendingFinish");
-g.els["continue-btn"]._h.click({ preventDefault() {} });
-assert(g.eval("running") === true && g.eval("endless") === true, "continue-btn click enters endless");
+g.els["endless-btn"]._h.click({ preventDefault() {} });
+assert(g.eval("running") === true && g.eval("endless") === true, "static endless-btn click enters endless");
 
 // T5 生成门旱期计数：连续判定无道具也计数，到阈值绕过生成门必出低空饮料
 g = boot({}); g.eval("start(); Math.random = () => 0.99;");
@@ -304,6 +321,11 @@ g.eval("for (let i = 0; i < DRINK_PITY; i++) spawnItemCheck();");
 assert(g.eval("items.length") === 0 && g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "gate drought counts toward pity");
 g.eval("spawnItemCheck();");
 assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤" && g.eval("items[0].y") === g.eval("GROUND - 50"), "pity drink forced low despite gate");
+assert(g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "U5: counter stays capped until drunk, not reset on spawn");
+g.eval("spawnItemCheck(); spawnItemCheck();");
+assert(g.eval("items.length") === 1, "U5: no second bottle while pity drink on screen");
+g.eval("items = []; spawnItemCheck();");
+assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤", "U5: missed pity drink re-forced next check");
 
 // T15 饮料溢出钳制：stamina 超上限不反向印钞
 g = boot({}); g.eval("start(); stamina = 10000; coins = 0; items = [{x: player.x, y: player.y - 34, emoji: '🥤'}]; update(0.001);");
@@ -336,7 +358,9 @@ assert(g.eval("flashText") === "宝箱" && g.eval("flashQueue.length") === 1, "i
 g.eval("update(1.7)");
 assert(g.eval("flashText") === "飞鸟教学", "queued info replays");
 g.eval("clearFlashState(); flash('教学A','info'); flash('教学B','info'); flash('撞击','bad');");
-assert(g.eval("flashText") === "撞击" && g.eval("flashQueue.length") === 0, "preempt clears lower-prio queue");
+assert(g.eval("flashText") === "撞击" && g.eval("flashQueue.length") === 1, "U8: bad preempt keeps queued info (only good cleared)");
+g.eval("update(1.7)");
+assert(g.eval("flashText") === "教学B", "U8: queued info replays after bad");
 g.eval("dist = 100; gameOver(); flash('旧消息','milestone'); flash('排队','bad'); start();");
 assert(g.eval("flashText") === "" && g.eval("flashQueue.length") === 0, "start clears flash state");
 g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05); flash('旧消息','milestone'); flash('排队','bad'); continueEndless();");
@@ -378,5 +402,144 @@ g = boot({ "arisu-marathon": '{"best":4219,"bestEndless":5000,"bestTime":95.5}' 
 assert(g.eval("save.bestTime") === 95.5 && g.eval("save.bestEndless") === 5000, "records load from save");
 g.eval("renderUpgrades();");
 assert(g.els["medals"].textContent.includes("无尽最佳 5000") && g.els["medals"].textContent.includes("最佳完赛用时"), "medals shows records");
+
+// ---- Round4 回归 ----
+
+// Q11 app keydown handler 真跑到（不是只测 easter capture）：未开局空格开局
+g = boot({});
+fireWindow(g, "keydown", { code: "Space", target: null });
+assert(g.eval("running") === true, "Q11: app bubble keydown handler actually starts game");
+
+// U1/Q1 无尽 totals 补记：d<6000 也补判，增量进累计、bestDist/bestCoins 用全程值、runs 只计 1
+g = boot({}); g.eval("start(); runTime = 110; coins = 100; hits = 0; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+const snapCoins4 = g.eval("finishSnapshot.coins");
+g.eval("continueEndless(); coins += 35; dist = 5000; stamina = 0.01; obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; update(0.05);");
+const totals4 = g.eval("loadAchievements().totals"), finalD4 = Math.floor(g.eval("dist"));
+assert(totals4.runs === 1, "U1: endless delta does not recount run: " + totals4.runs);
+assert(totals4.totalDist === finalD4, "U1: totalDist includes endless segment: " + totals4.totalDist + " vs " + finalD4);
+assert(totals4.totalCoins === snapCoins4 + 35, "U1: totalCoins includes endless coins: " + totals4.totalCoins);
+assert(totals4.bestDist === finalD4 && totals4.bestCoins === snapCoins4 + 35, "U1: bestDist/bestCoins use full-run values");
+
+// Q2 persist 失败文案不撒谎：主存档 quota 时冲线/结算写存档失败、不写已落账
+g = boot({});
+const origSet4 = g.localStorage.setItem.bind(g.localStorage);
+g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon") throw new Error("quota"); origSet4(k, v); };
+g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.els["overlay-text"].innerHTML.includes("存档失败") && !g.els["overlay-text"].innerHTML.includes("已落账"),
+  "Q2: finish overlay honest on persist failure: " + g.els["overlay-text"].innerHTML);
+g = boot({});
+const origSet4b = g.localStorage.setItem.bind(g.localStorage);
+g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon") throw new Error("quota"); origSet4b(k, v); };
+g.eval("start(); dist = 500; gameOver();");
+assert(g.els["overlay-text"].innerHTML.includes("存档失败"), "Q2: gameover overlay shows persist failure");
+
+// Q3 deferred notice 如实 + 拼接去重
+g = boot({});
+const origSet4c = g.localStorage.setItem.bind(g.localStorage);
+g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon-achievements") throw new Error("quota"); origSet4c(k, v); };
+const achNotice4 = g.eval("settleAchievements({dist: 4300, coins: 120, hits: 0, bestCombo: 3, milestones: 6, finished: true, finishTimeSec: 100})");
+assert(achNotice4.includes("成就记录失败") && achNotice4.includes("重新判定") && !achNotice4.includes("下局重新判定补发"),
+  "Q3: deferred notice truthful: " + achNotice4);
+const dedup4 = g.eval("appendAchText('<br>🏆 成就记录失败，再次达成条件时重新判定', '<br>🏆 成就记录失败，再次达成条件时重新判定')");
+assert(dedup4.split("成就记录失败").length === 2, "Q3: deferred notice not duplicated: " + dedup4);
+
+// Q6/R4-4 W560 切换重排实体 + 暂停切换给无敌 + 冷却防链式刷
+g = boot({}, { portrait: true }); g.eval("start();");
+g.eval("obstacles = [{x: 600, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; items = [{x: 400, y: GROUND - 50, emoji: '🛡️'}]; coinList = [{x: 300, y: GROUND - 40}]; togglePause(); invulnT = 0;");
+g.matchMedia = () => ({ matches: false });
+g.eval("applyViewportWidth();");
+assert(Math.abs(g.eval("obstacles[0].x") - (130 + 500 * 900 / 560)) < 1, "Q6: obstacle remapped proportionally: " + g.eval("obstacles[0].x"));
+assert(Math.abs(g.eval("items[0].x") - (130 + 300 * 900 / 560)) < 1, "Q6: item remapped proportionally");
+assert(Math.abs(g.eval("coinList[0].x") - (130 + 200 * 900 / 560)) < 1, "Q6: coin remapped proportionally");
+assert(g.eval("invulnT") >= 0.3, "Q6: paused switch also grants invuln");
+g.eval("invulnT = 0;");
+g.matchMedia = (q) => ({ matches: String(q).includes("portrait") });
+g.eval("applyViewportWidth();");
+assert(g.eval("W") === 560 && Math.abs(g.eval("obstacles[0].x") - 600) < 1, "Q6: switch back remaps entities back");
+assert(g.eval("invulnT") === 0, "Q6: viewport invuln cooldown blocks chain farming");
+
+// Q7 start/continueEndless/updateHud 异常隔离
+g = boot({});
+Object.defineProperty(g.els["points"], "textContent", { set() { throw new Error("dom boom"); } });
+g.eval("start();");
+assert(g.eval("running") === true && g.eval("rafId") !== 0, "Q7: start DOM failure still schedules loop");
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+Object.defineProperty(g.els["points"], "textContent", { set() { throw new Error("dom boom"); } });
+g.eval("continueEndless();");
+assert(g.eval("running") === true && g.eval("endless") === true && g.eval("rafId") !== 0, "Q7: continueEndless DOM failure still schedules loop");
+g = boot({}); g.eval("start(); magnetT = 7;");
+Object.defineProperty(g.els["hud-dist"], "textContent", { set() { throw new Error("dom boom"); } });
+g.eval("updateHud();");
+assert(g.els["buffs"].textContent.includes("🧲"), "Q7: updateHud one setter failure does not kill rest");
+g.eval("dist = 0; lastTs = 1000; loopAcc = 0; loop(1016.7);");
+assert(g.eval("dist") > 0, "Q7: loop still updates+draws when hud setter throws");
+
+// Q9 finishLine 通知彩蛋：pendingFinish 按 ↑ 走蓄力（seqBeganIdle）
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.eval("pendingFinish") === true, "Q9: pendingFinish reached");
+fireWindow(g, "keydown", { code: "ArrowUp", target: null });
+assert(g.eval("eggs._state().seqBeganIdle") === true, "Q9: easter knows run ended at finish line (Konami banks)");
+
+// Q12 固定步长：100ms 帧 runTime 按真实时间涨；跳高与帧率无关
+g = boot({}); g.eval("start(); obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; dist = 0; runTime = 0; lastTs = 1000; loopAcc = 0; loop(1100);");
+assert(g.eval("runTime") > 0.09, "Q12: 100ms frame advances runTime ~0.1s not clamped 0.05: " + g.eval("runTime"));
+const jumpApex = (fps) => {
+  const gg = boot({}); gg.eval("start(); obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; stamina = 10000; jump(); lastTs = 0; loopAcc = 0;");
+  let minY = gg.eval("GROUND"), ts = 0;
+  for (let i = 0; i < fps; i++) { ts += 1000 / fps; gg.eval("loop(" + ts + ")"); minY = Math.min(minY, gg.eval("player.y")); }
+  return gg.eval("GROUND") - minY;
+};
+const apex30 = jumpApex(30), apex120 = jumpApex(120);
+assert(apex30 > 140 && Math.abs(apex30 - apex120) < 3, "Q12: jump apex frame-rate consistent: " + apex30 + " vs " + apex120);
+
+// Q13 backing 上限 1920
+g = boot({}); g.els["game"].clientWidth = 2560; g.eval("fitCanvas();");
+assert(g.els["game"].width <= 1920, "Q13: backing width capped 1920: " + g.els["game"].width);
+
+// U11 低耐力池阈值按上限 30%：上限 250、耐力 60（24%）进保命池（旧绝对值 30 不进）
+g = boot({}); g.eval("start(); save.up.stamina = 10; stamina = 60; items = []; itemsSinceDrink = 0; Math.random = () => 0.55; spawnItem();");
+assert(g.eval("items[items.length-1].emoji") === "🧲", "U11: low-stamina pool at 24% of max (index4=magnet)");
+g.eval("stamina = 100; items = []; itemsSinceDrink = 0; spawnItem();");
+assert(g.eval("items[items.length-1].emoji") === "🛡️", "U11: normal pool at 40% of max (index4=shield)");
+
+// U8 flash 队列过期 + 满队列 info 最后挤
+g = boot({}); g.eval("start(); flash('宝箱','milestone'); flash('飞鸟教学','info'); flashQueue[0].at -= 7000; update(1.7);");
+assert(g.eval("flashQueue.length") === 0 && g.eval("flashText") !== "飞鸟教学", "U8: expired queued info not replayed");
+g.eval("clearFlashState(); flash('撞击','bad'); flash('教学1','info'); flash('宝箱','milestone'); flash('撞击2','bad'); flash('教学2','info');");
+const queueTexts4 = g.eval("flashQueue.map((q) => q.text).join(',')");
+assert(queueTexts4.includes("教学1") && queueTexts4.includes("教学2"), "U8: full queue evicts non-info first: " + queueTexts4);
+
+// R4-2 竖屏速度封顶 640 + 雪球 roll 进 spawnX
+g = boot({}, { portrait: true }); g.eval("start(); speed = 720; burstT = 0; skateT = 0; update(0.001);");
+assert(g.eval("curSpeedNow") === 640, "R4-2: portrait effective speed capped 640: " + g.eval("curSpeedNow"));
+g = boot({}); g.eval("start(); speed = 720; nextKind = 'snow'; nextRoll = 170; spawnT = 0; obstacles = []; update(0.001);");
+assert(g.eval("obstacles[0].x") > 975, "R4-2: snowball spawnX includes roll: " + g.eval("obstacles[0].x"));
+
+// R4-7 道具/金币 spawn 外推保预警（竖屏）
+g = boot({}, { portrait: true }); g.eval("start(); curSpeedNow = 640; items = []; spawnItem(true); coinList = []; spawnCoins();");
+assert(g.eval("items[0].x") > 610, "R4-7: item spawn extrapolated beyond W+50: " + g.eval("items[0].x"));
+assert(g.eval("coinList[0].x") > 610, "R4-7: coin spawn extrapolated beyond W+50: " + g.eval("coinList[0].x"));
+
+// R4-6 雪人不冒充障碍；R4-9 障碍投影绘制；Q8 draw 状态重置
+g = boot({}); g.eval("start(); obstacles = []; for (let i = 0; i < 50; i++) spawnObstacle('ground', 600);");
+assert(!g.eval("obstacles.some((o) => o.emoji === '⛄')"), "R4-6: snowman not in obstacle pool");
+g.eval("window._arcs = 0; const _arc = ctx.arc; ctx.arc = (...a) => { window._arcs++; if (_arc) _arc(...a); }; obstacles = [{x: 400, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; ctx.shadowBlur = 99; draw();");
+assert(g.eval("window._arcs") > 0, "R4-9: obstacle ground shadow drawn");
+assert(g.eval("ctx.shadowBlur") === 0, "Q8: draw resets shadowBlur after easter draw");
+
+// R4-13 下滑更早判定（12px）+ canvas 按下涟漪
+g = boot({}); g.eval("start();");
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 60 });
+assert(g.eval("player.jumps") === 1 && g.eval("tapRipples.length") >= 1, "R4-13: tap jumps + ripple feedback");
+fire(g, "game", "pointermove", { pointerId: 1, clientX: 100, clientY: 75 });
+assert(g.eval("duckHeld") === true && g.eval("player.jumps") === 0, "R4-13: 15px swipe already ducks + refunds jump");
+
+// 速度减耗 -3%/级上限 -24%：Lv.6/7/8 每级仍减耗
+const drainAtSpeedLv = (lv) => {
+  const gg = boot({}); gg.eval("save.up.speed = " + lv + "; start(); obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; dist = 0; stamina = 100; player.ducking = false; update(0.1);");
+  return 100 - gg.eval("stamina");
+};
+assert(drainAtSpeedLv(6) > drainAtSpeedLv(7) && drainAtSpeedLv(7) > drainAtSpeedLv(8), "speed Lv6-8 each still reduces drain");
+assert(Math.abs(drainAtSpeedLv(8) - 1.15 * 0.76 * 0.1) < 0.005, "speed Lv8 drain -24%: " + drainAtSpeedLv(8));
 
 console.log("STATE OK");

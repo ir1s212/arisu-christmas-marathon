@@ -13,21 +13,40 @@
  *          bestCombo: bestCombo,
  *          milestones: milestonesHit.size,
  *          finished: d >= 4219,
- *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-8 成就；缺失不解锁）
+ *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-10 成就；缺失不解锁）
  *          skateSmashes: skateSmashRun, // 本局轮滑碾碎障碍数（skate-5 成就；缺失不解锁）
  *          endlessDist: d,              // 无尽局总距离（含 4219 前段；endless-6000 成就，
  *                                       //   缺失时回退用 dist 判定，dist 本就是含无尽的总距离）
- *          finishTimeSec: finishTime,  // 完赛用时秒数（speed-finish-120 成就，<120 秒；
+ *          finishTimeSec: finishTime,  // 完赛用时秒数（speed-finish-105 成就，<105 秒；
  *                                       //   缺失/<=0/非数字不解锁，未完赛也不解锁）
  *        });
+ *      分段落账（Q1/U1）：冲线先用 4219 快照正常结算一局（计 runs、累计
+ *      4219 米与冲线金币、单局成就按快照判定）；无尽段死亡时再补判一次，
+ *      传增量且 countRun:false——不重复计 runs，但增量照常累进
+ *      totalDist/totalCoins，bestDist 用 endlessDist（全程距离）更新，
+ *      bestCoins 用 runCoins（全程金币，缺失时退回增量 coins 只升不降）：
+ *        checkAchievements({
+ *          dist: d - 4219,              // 无尽段增量米数（只进累计，不判单局成就）
+ *          coins: coins - snapshotCoins, // 无尽段增量金币（同上）
+ *          runCoins: coins,             // 全程金币（只更新 bestCoins）
+ *          endlessDist: d,              // 全程距离（判 endless-6000、更新 bestDist）
+ *          countRun: false,
+ *        });
+ *      无尽段无论跑多远都要补判（不要只在 d>=6000 时才调），否则累计漏账。
+ *      countRun:false 时 dist/coins 不参与单局成就判定（增量不是单局成绩，
+ *      防 coins-200 之类被增量误判），累计类（total 系列/runs-10）与
+ *      endless-6000 照常判定。
  *      返回本次新解锁的成就数组（可能为空），可拼进 overlay-text 展示。
  *      积分语义（防双发）：成就档先落盘、成功后 newly.pointsTotal 才 > 0，
  *      app 拿到 pointsTotal 直接 save.points += pointsTotal 后 persist() 即可；
  *      落盘失败时 pointsTotal = 0、newly.persisted = false、newly.deferred = true，
- *      本次解锁不算数，下一局结算会重新判定、重新发放，绝不双发。
+ *      本次解锁不算数，也不会自动补发（Q3）：累计类成就下局结算会自然
+ *      重新判定，快照型（no-hit-finish/speed-finish-105/endless-6000 等）
+ *      必须再次达成条件才解锁——文案不许承诺「下局补发」。
  *      文案语义（M3）：app 必须看 newly.persisted 再写文案——persisted 为 true
  *      才能写「🏆 成就解锁：…」；为 false 时 newly 只是「本应解锁」清单，
- *      只能写 newly.notice（「成就记录失败，下局重新判定补发」）或不展示，
+ *      只能写 newly.notice（「成就记录失败，本次不算解锁，再次达成条件时
+ *      重新判定」）或不展示；同一局两次结算都失败时 notice 只展示一遍，
  *      绝不能写「解锁」。onAchievementUnlock 回调也只在 persisted 时触发。
  *      app 侧 persist 若失败，
  *      成就已记账而积分未入账会丢分（两 key 无事务，此窗口靠 app 同步 persist 缩到最小）。
@@ -66,18 +85,24 @@
     { id: "no-hit-2000",   icon: "🦌", name: "踏雪无痕",     desc: "零撞击跑出 2000 米",          points: 25,  test: (s) => s.hits === 0 && s.dist >= 2000 },
     { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              points: 75,  test: (s) => s.hits === 0 && s.dist >= 4219 },
     { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局擦身连击达到 x5",         points: 10,  test: (s) => (s.bestCombo || 0) >= 5 },
-    { id: "combo-10",      icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x10",        points: 25,  test: (s) => (s.bestCombo || 0) >= 10 },
+    // U3：x10 无头 bot 160 局 0 次达成（最高 x8），门槛降到 x8 仍是稀有；
+    // 旧 combo-10 解锁记录迁移到 combo-8（拿到 x10 必然拿到 x8）。
+    { id: "combo-8",       icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x8",         points: 25,  test: (s) => (s.bestCombo || 0) >= 8 },
     // T8：3 箱在 2000 米与 dist-2000 同帧解锁（纯重复）；改 5 箱 = 跑到 3600 米
     // 开满前五箱，与 dist 系列错开。旧 chests-3/chests-4 解锁记录迁移保留（不收回已发成就）。
     { id: "chests-5",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 5 个里程碑宝箱（跑到 3600 米）", points: 25, test: (s) => (s.milestones || 0) >= 5 },
     // S12/T8：需 app 传 stats.drinks / stats.skateSmashes；字段缺失（undefined）绝不解锁。
-    // drinks 门槛 5→8（5 瓶达成率 68-92% 是白送）；旧 drinks-5 解锁记录迁移保留。
-    { id: "drinks-8",      icon: "🥤", name: "补给达人",     desc: "单局喝掉 8 瓶能量饮料",        points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 8 },
+    // drinks 门槛 5→8→10（U2：8 瓶完赛者达成率仍 80-93%，保底光送就 ~7 瓶，
+    // 完赛者中位 9 瓶；10 瓶才有区分度）；旧 drinks-5/drinks-8 解锁记录迁移保留。
+    { id: "drinks-10",     icon: "🥤", name: "补给达人",     desc: "单局喝掉 10 瓶能量饮料",       points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 10 },
     { id: "skate-5",       icon: "🛼", name: "轮滑碾压者",   desc: "单局用轮滑碾碎 5 个障碍",      points: 25,  test: (s) => s.skateSmashes !== undefined && s.skateSmashes >= 5 },
     // T8 新增：无尽/用时跟上新系统。endlessDist 缺失回退 dist（dist 含无尽段）；
     // finishTimeSec 缺失/非正数绝不解锁，且必须真完赛（finished 或 dist>=4219）。
+    // U2：speed 门槛 120→105 秒——无升级零道具理论完赛 107.5 秒、sim 完赛者
+    // 中位 101.5 秒，<120 与完赛完全等价是白送；<105 需爆发/轮滑运气或
+    // 速度升级才够得着。旧 speed-finish-120 解锁记录迁移保留（不收回）。
     { id: "endless-6000",  icon: "♾️", name: "无尽远征",     desc: "无尽模式跑到 6000 米",        points: 25,  test: (s) => Math.max(s.dist || 0, s.endlessDist || 0) >= 6000 },
-    { id: "speed-finish-120", icon: "⚡", name: "疾风完赛",  desc: "2 分钟内全程完赛",            points: 25,  test: (s) => s.finishTimeSec !== undefined && s.finishTimeSec > 0 && s.finishTimeSec < 120 && (s.finished === true || s.dist >= 4219) },
+    { id: "speed-finish-105", icon: "⚡", name: "疾风完赛",  desc: "105 秒内全程完赛",           points: 25,  test: (s) => s.finishTimeSec !== undefined && s.finishTimeSec > 0 && s.finishTimeSec < 105 && (s.finished === true || s.dist >= 4219) },
     { id: "runs-10",       icon: "🏃‍♀️", name: "常客跑者",     desc: "累计完成 10 局",              points: 25,  test: (s, t) => t.runs >= 10 },
     { id: "total-10000",   icon: "🌟", name: "万米征途",     desc: "累计跑出 10000 米",           points: 25,  test: (s, t) => t.totalDist >= 10000 },
     { id: "total-coins-500", icon: "🎅", name: "圣诞老人本尊", desc: "累计收集 500 枚金币",       points: 25,  test: (s, t) => t.totalCoins >= 500 },
@@ -114,16 +139,21 @@
               if (KNOWN_IDS[id] && isFinite(v) && v > 0) state.unlocked[id] = Math.floor(v);
             });
             // 旧档迁移（旧 id -> 新 id）：门槛降低的必然满足新门槛（coins-250->200、
-            // coins-150->100）；门槛提高的保留已发成就、不收回（drinks-5->8、
-            // chests-3/4->5）。迁移只搬解锁标记，积分早已发放，不重复发分。
+            // coins-150->100、combo-10->8）；门槛提高的保留已发成就、不收回
+            // （drinks-5/8->10、chests-3/4->5、speed-finish-120->105）。
+            // 迁移只搬解锁标记，积分早已发放，不重复发分。
             const LEGACY = {
               "coins-250": "coins-200", "coins-150": "coins-100",
-              "drinks-5": "drinks-8", "chests-3": "chests-5", "chests-4": "chests-5",
+              "combo-10": "combo-8",
+              "drinks-5": "drinks-10", "drinks-8": "drinks-10",
+              "chests-3": "chests-5", "chests-4": "chests-5",
+              "speed-finish-120": "speed-finish-105",
             };
             Object.keys(LEGACY).forEach((oldId) => {
               const v = Number(saved.unlocked[oldId]);
               const newId = LEGACY[oldId];
-              if (!state.unlocked[newId] && isFinite(v) && v > 0) {
+              // 多个旧 id 指向同一新 id 时保留最早的解锁时间
+              if (isFinite(v) && v > 0 && (!state.unlocked[newId] || v < state.unlocked[newId])) {
                 state.unlocked[newId] = Math.floor(v);
               }
             });
@@ -168,21 +198,42 @@
     s.drinks = input.drinks == null ? undefined : clampNum(input.drinks, 999999);
     s.skateSmashes = input.skateSmashes == null ? undefined : clampNum(input.skateSmashes, 999999);
     // endlessDist/finishTimeSec 同理缺失安全：没传保持 undefined，传了才清洗；
-    // finishTimeSec 保留小数（119.6 秒算 <120），非正数/非数字归 undefined 不解锁
+    // finishTimeSec 保留小数（104.6 秒算 <105），非正数/非数字归 undefined 不解锁
     s.endlessDist = input.endlessDist == null ? undefined : clampNum(input.endlessDist, 999999);
     const ft = Number(input.finishTimeSec);
     s.finishTimeSec = input.finishTimeSec == null || !isFinite(ft) || ft <= 0 ? undefined : ft;
     s.finished = input.finished === true;
+    // runCoins：全程金币（分段落账时 bestCoins 用它，增量 coins 推不出全程）
+    s.runCoins = input.runCoins == null ? undefined : clampNum(input.runCoins, 999999);
     const state = loadAchievements();
     const t = state.totals;
-    if (input.countRun !== false) { // 无尽段补判成就时 countRun:false，不重复计局
-      t.runs = clampNum(t.runs + 1, 999999);
-      t.totalDist = clampNum(t.totalDist + s.dist, 999999999);
-      t.totalCoins = clampNum(t.totalCoins + s.coins, 999999999);
-    }
-    t.bestDist = Math.max(t.bestDist, s.dist);
-    t.bestCoins = Math.max(t.bestCoins, s.coins);
+    // Q1/U1 分段落账语义：countRun:false 只免 runs，不免累计——此时
+    // dist/coins 是无尽段增量，照常累进 totalDist/totalCoins；正常结算
+    // dist/coins 是整局成绩，同样累进。两种模式累计口径一致，不漏无尽段。
+    const deltaMode = input.countRun === false;
+    if (!deltaMode) t.runs = clampNum(t.runs + 1, 999999);
+    t.totalDist = clampNum(t.totalDist + s.dist, 999999999);
+    t.totalCoins = clampNum(t.totalCoins + s.coins, 999999999);
+    // bestDist 用全程距离（endlessDist 含 4219 前段）；bestCoins 用全程金币
+    // runCoins，缺失时退回 coins（增量模式下只升不降，不会把纪录改小）
+    t.bestDist = Math.max(t.bestDist, s.dist, s.endlessDist || 0);
+    t.bestCoins = Math.max(t.bestCoins, s.runCoins != null ? s.runCoins : s.coins);
     t.bestCombo = Math.max(t.bestCombo, s.bestCombo);
+    if (deltaMode) {
+      // 增量不是单局成绩：单局成就判定前把单局字段全部清掉，防 dist-3000/
+      // coins-200/combo-8 之类被无尽段增量或全程值误判（单局判定已在冲线
+      // 快照结算时做完）。增量补判只可能解锁累计类（看 totals）与
+      // endless-6000（看 endlessDist），其余一律不判。
+      s.dist = 0;
+      s.coins = 0;
+      s.bestCombo = 0;
+      s.milestones = 0;
+      s.hits = undefined;
+      s.drinks = undefined;
+      s.skateSmashes = undefined;
+      s.finishTimeSec = undefined;
+      s.finished = false;
+    }
 
     const newly = [];
     ACHIEVEMENTS.forEach((ach) => {
@@ -195,15 +246,17 @@
       }
     });
     // N2 原子性：先落盘、成功才发分。落盘失败（quota/隐私模式）时本次解锁与
-    // totals 一起作废，pointsTotal=0，下一局结算重新判定重新发——宁可延迟，
-    // 绝不双发。newly 仍返回供展示，app 可看 newly.persisted 决定文案。
+    // totals 一起作废，pointsTotal=0——宁可延迟，绝不双发。newly 仍返回供
+    // 展示，app 可看 newly.persisted 决定文案。
     const saved = persist(state);
     newly.persisted = saved;
-    // M3 文案/回调语义：落盘失败时 newly 只是「本应解锁」清单，解锁不算数。
-    // deferred=true + notice 供 app 写「下局补发」文案（或不展示），绝不能写「解锁」；
+    // M3+Q3 文案/回调语义：落盘失败时 newly 只是「本应解锁」清单，解锁不算数。
+    // deferred=true + notice 供 app 如实展示（或不展示），绝不能写「解锁」，
+    // 也不能承诺下局补发：累计类下局自然重判，快照型（no-hit-finish/
+    // speed-finish-105/endless-6000）必须再次达成条件才解锁。
     // unlocked 回调只在 persisted 时触发，失败时不许照常庆祝。
     newly.deferred = !saved && newly.length > 0;
-    newly.notice = newly.deferred ? "成就记录失败，下局重新判定补发" : "";
+    newly.notice = newly.deferred ? "成就记录失败，本次不算解锁，再次达成条件时重新判定" : "";
     newly.pointsTotal = saved ? newly.reduce((sum, a) => sum + (a.points || 0), 0) : 0;
     if (saved) {
       newly.forEach((ach) => unlockCallbacks.forEach((cb) => { try { cb(ach); } catch (e) {} }));
@@ -225,28 +278,34 @@
     el.appendChild(head);
     const grid = document.createElement("div");
     grid.className = "ach-grid";
-    grid.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;";
+
     ACHIEVEMENTS.forEach((ach) => {
       const unlocked = !!state.unlocked[ach.id];
       const card = document.createElement("div");
       card.className = "ach-card" + (unlocked ? " ach-unlocked" : " ach-locked");
       const ts = state.unlocked[ach.id];
-      card.title = ach.desc + "（奖励 " + (ach.points || 0) + " 分）" +
-        (unlocked ? "（已解锁" + (ts > 946684800000 ? " " + new Date(ts).toLocaleDateString() : "") + "）" : "（未解锁）");
-      card.style.cssText = "width:112px;padding:10px 6px;border-radius:14px;text-align:center;" +
+      card.style.cssText = "padding:10px 6px;border-radius:14px;text-align:center;" +
         (unlocked
           ? "background:#fdf6e3;color:#3a3325;border:2px solid #f2b93c;"
-          : "background:#10233a;color:#a9c2da;border:2px solid #33506f;opacity:.75;");
+          : "background:#10233a;color:#a9c2da;border:2px solid #33506f;opacity:.85;");
       const icon = document.createElement("div");
+      icon.className = "ach-icon";
       icon.textContent = unlocked ? ach.icon : "🔒";
       icon.style.cssText = "font-size:26px;line-height:1.3;";
       const name = document.createElement("div");
+      name.className = "ach-name";
       name.textContent = ach.name;
       name.style.cssText = "font-size:13px;font-weight:700;margin-top:2px;";
       const desc = document.createElement("div");
-      desc.textContent = ach.desc + " · +" + (ach.points || 0) + " 分";
+      desc.className = "ach-desc";
+      desc.textContent = ach.desc;
       desc.style.cssText = "font-size:12px;line-height:1.55;margin-top:2px;";
-      card.appendChild(icon); card.appendChild(name); card.appendChild(desc);
+      const meta = document.createElement("div");
+      meta.className = "ach-meta";
+      meta.textContent = "奖励 +" + (ach.points || 0) + " 分" +
+        (unlocked ? " · 已解锁" + (ts > 946684800000 ? " " + new Date(ts).toLocaleDateString() : "") : " · 未解锁");
+      meta.style.cssText = "font-size:11.5px;line-height:1.5;margin-top:2px;opacity:.85;";
+      card.appendChild(icon); card.appendChild(name); card.appendChild(desc); card.appendChild(meta);
       grid.appendChild(card);
     });
     el.appendChild(grid);

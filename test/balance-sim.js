@@ -6,14 +6,16 @@
  *   耐力上限 100 + 15*耐力级（封顶10级）；起步速度 330 + 18*速度级（封顶8级）px/s，
  *   每秒 +4.2（3000m 后 +2.0），速度封顶 720；幸运封顶 5 级
  *   距离速率 = 当前速度 / 14 (m/s)；⚡爆发 1.55 倍速 3.2s 且撞击免疫
- *   耐力消耗 (1.15 + dist/1500) * (1 - min(0.2, 0.04*速度级)) /s，蹲伏 ×1.4（sim 按约 10% 时间蹲伏折算 ×1.035）；
+ *   耐力消耗 (1.15 + dist/1500) * (1 - min(0.24, 0.03*速度级)) /s（Lv.8 触顶 -24%，6–8 级仍有收益），蹲伏 ×1.4（sim 按约 10% 时间蹲伏折算 ×1.035）；
  *   无尽段（4219 后）额外 +(dist-4219)/3000（sim 只跑到 4219，不建模无尽）
  *   撞障碍 -HIT_DAMAGE（🛡️挡一次并 +6，真撞无敌帧 0.7s 未建模）
  *   宝箱 500:+10耐/5币，1000/2000/3000:+15耐/10币，3600:+12耐/5币，4219:+30币
- *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<30 时保底池饮料 4/8
+ *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<上限30% 时保命池饮料 4/8
  *         正常池饮料 3/8，🥤 +DRINK_STAMINA 耐力（溢出 2:1 转金币）；
- *         保底（T5）：连续 DRINK_PITY 次判定无饮料（生成门旱期判定也计数）后，
+ *         保底（T5/U5）：连续 DRINK_PITY 次判定没喝到饮料（生成门旱期也计数）后，
  *         下一次判定绕过生成门必出站立高度饮料（拾取率按 0.95 建模，普通道具 0.75）；
+ *         计数喝到才清零、生成不清零、封顶 DRINK_PITY（场上已有饮料不连出第二瓶，
+ *         sim 无在途概念：没喝到的保底下一判定再补，与 app 错过后补发一致）；
  *         🧲 8s 且每吸 6 币 +1 耐力（按枚数，帽子双倍不计入），🛡️ 一次，⚡ 3.2s，计时道具重复延长 50%
  *   障碍：间隔 max(0.62, 600/curSpeed, 1.35 - dist/4200) * U(0.85, 1.35) 秒（类型约束/无敌帧/连击未建模）
  *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/35) + floor(金币*0.7)（距离主导）
@@ -58,7 +60,7 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
     const curSpeed = speed * (burstT > 0 ? 1.55 : 1);
     dist += (curSpeed * dt) / 14;
     speed = Math.min(720, speed + dt * (dist > 3000 ? 2.0 : 4.2));
-    stamina -= dt * (1.15 + dist / 1500) * (1 - Math.min(0.2, up.speed * 0.04)) * 1.035; // ×1.035≈蹲伏代价折算
+    stamina -= dt * (1.15 + dist / 1500) * (1 - Math.min(0.24, up.speed * 0.03)) * 1.035; // ×1.035≈蹲伏代价折算
     if (magnetT > 0) magnetT -= dt;
     if (burstT > 0) burstT -= dt;
 
@@ -90,17 +92,17 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
         let kind;
         if (pityReady) kind = "drink";
         else {
-          const pool = stamina < 30 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
+          const pool = stamina < maxStamina * 0.3 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
           kind = pool[Math.floor(rng() * pool.length)];
         }
-        itemsSinceDrink = kind === "drink" ? 0 : itemsSinceDrink + 1;
+        if (kind !== "drink") itemsSinceDrink = Math.min(DRINK_PITY, itemsSinceDrink + 1); // U5: 生成饮料不清零
         if (rng() < (pityReady ? PITY_PICKUP : itemPickup)) {
-        if (kind === "drink") { const gain = Math.max(0, Math.min(DRINK_STAMINA, maxStamina - stamina)); stamina += gain; coins += Math.floor((DRINK_STAMINA - gain) / 2); drinks++; }
+        if (kind === "drink") { itemsSinceDrink = 0; const gain = Math.max(0, Math.min(DRINK_STAMINA, maxStamina - stamina)); stamina += gain; coins += Math.floor((DRINK_STAMINA - gain) / 2); drinks++; }
         else if (kind === "magnet") magnetT += magnetT > 0 ? 4 : 8;
         else if (kind === "shield") shield = true;
         else burstT += burstT > 0 ? 1.6 : 3.2; // skate/hat 仍按 burst 近似（已知漂移，见评审 S14）
         }
-      } else itemsSinceDrink++; // 生成门旱期判定计数
+      } else itemsSinceDrink = Math.min(DRINK_PITY, itemsSinceDrink + 1); // 生成门旱期判定计数（封顶）
       itemT = 2.6;
     }
 
@@ -204,4 +206,13 @@ for (const ip of [0.4, 0.6, 0.75, 0.9, 1.0]) {
   const runs = Array.from({ length: N }, () => simulateRun(rng, { stamina: 0, speed: 0, luck: 0 }, 0.15, ip));
   const s = stats(runs);
   console.log(`  拾取率 ${ip.toFixed(2)}：中位 ${s.median}m，≥1000m ${s.ge1000.toFixed(0)}%，完赛 ${s.ge4219.toFixed(0)}%`);
+}
+
+// ---- 速度线收益验证：减耗 -3%/级上限 -24%，Lv.6–8 每级仍有收益（同耐2幸1、撞击率 0.10；耐6档已触天花板看不出梯度）----
+console.log("\n【速度线】耐2幸1、撞击率 0.10，速度等级收益（减耗 -3%/级，Lv.8 触顶 -24%）：");
+for (const lv of [5, 6, 7, 8]) {
+  const rng = makeRng(20261226 + lv * 1000);
+  const runs = Array.from({ length: N }, () => simulateRun(rng, { stamina: 2, speed: lv, luck: 1 }, 0.1));
+  const s = stats(runs);
+  console.log(`  速度 Lv.${lv}（减耗 -${Math.min(24, lv * 3)}%）：中位 ${s.median}m，完赛 ${s.ge4219.toFixed(1)}%，平均积分 ${s.points.toFixed(0)}`);
 }
