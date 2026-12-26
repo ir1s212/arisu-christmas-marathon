@@ -12,13 +12,16 @@
  *   宝箱 500:+10耐/5币，1000/2000/3000:+15耐/10币，3600:+12耐/5币，4219:+30币
  *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<上限30% 时保命池饮料 4/8
  *         正常池饮料 3/8，🥤 +DRINK_STAMINA 耐力（溢出 2:1 转金币）；
- *         保底（T5/U5）：连续 DRINK_PITY 次判定没喝到饮料（生成门旱期也计数）后，
+ *         保底（T5/U5/V1/V6）：连续 DRINK_PITY=5 次判定没喝到饮料（生成门旱期也计数）后，
  *         下一次判定绕过生成门必出站立高度饮料（拾取率按 0.95 建模，普通道具 0.75）；
- *         计数喝到才清零、生成不清零、封顶 DRINK_PITY（场上已有饮料不连出第二瓶，
- *         sim 无在途概念：没喝到的保底下一判定再补，与 app 错过后补发一致）；
+ *         计数喝到才清零、生成不清零、封顶 DRINK_PITY；耐力 >80% 上限时保底
+ *         不发、计数封顶待命，判定照常出非饮料道具（V6，sim 同步建模）；
+ *         场上已有饮料不连出第二瓶（sim 无在途概念：app 在途时判定出非饮料，
+ *         sim 没喝到的保底下一判定再补，供给略高估方向已注明）；
  *         🧲 8s 且每吸 6 币 +1 耐力（按枚数，帽子双倍不计入），🛡️ 一次，⚡ 3.2s，计时道具重复延长 50%
  *   障碍：间隔 max(0.62, 600/curSpeed, 1.35 - dist/4200) * U(0.85, 1.35) 秒（类型约束/无敌帧/连击未建模）
- *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/35) + floor(金币*0.7)（距离主导）
+ *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/35) + floor(金币*0.7)
+ *         + 完赛用时奖励（V4：112s 起每快 1s +1、封顶 +30，与 app finishTimeBonus 同步）
  *   升级价格 30 + 35*当前等级 + 10*当前等级^2（二次增长）；局中/暂停禁买升级
  *
  * 玩家模型（假设，需结合真人手感校准）：
@@ -42,9 +45,10 @@ function makeRng(seed) {
 
 const CHESTS = [{m:500,st:10,coins:5},{m:1000,st:15,coins:10},{m:2000,st:15,coins:10},{m:3000,st:15,coins:10},{m:3600,st:12,coins:5},{m:4219,st:0,coins:30}];
 // 与 app.js 同步的校准常量（改 app 必须同步改这里，反之亦然）
-const DRINK_STAMINA = 15, DRINK_PITY = 4, HIT_DAMAGE = 19, PITY_PICKUP = 0.95;
+const DRINK_STAMINA = 15, DRINK_PITY = 5, HIT_DAMAGE = 19;
+const finishTimeBonus = (sec) => Math.max(0, Math.min(30, Math.floor(112 - sec))); // 与 app.js 同步（V4）
 
-function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
+function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45, pityPickup = 0.95) {
   const maxStamina = 100 + up.stamina * 15;
   const itemSpawnProb = Math.min(0.24, 0.14 + up.luck * 0.02) * 4;
   let dist = 0, coins = 0, stamina = maxStamina;
@@ -86,17 +90,20 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
 
     itemT -= dt;
     if (itemT <= 0) {
-      // 保底（与 app.js spawnItemCheck 一致）：旱期判定也计数；到阈值绕过生成门必出低空饮料
-      const pityReady = itemsSinceDrink >= DRINK_PITY;
+      // 保底（与 app.js spawnItemCheck 一致）：旱期判定也计数；到阈值绕过生成门必出低空饮料。
+      // V6：耐力 >80% 上限时保底待命，判定照常过生成门但只出非饮料。
+      const pityReady = itemsSinceDrink >= DRINK_PITY && stamina <= maxStamina * 0.8;
+      const pityStandby = itemsSinceDrink >= DRINK_PITY && !pityReady;
       if (pityReady || rng() < itemSpawnProb) {
         let kind;
         if (pityReady) kind = "drink";
         else {
-          const pool = stamina < maxStamina * 0.3 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
+          let pool = stamina < maxStamina * 0.3 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
+          if (pityStandby) pool = pool.filter((k) => k !== "drink");
           kind = pool[Math.floor(rng() * pool.length)];
         }
         if (kind !== "drink") itemsSinceDrink = Math.min(DRINK_PITY, itemsSinceDrink + 1); // U5: 生成饮料不清零
-        if (rng() < (pityReady ? PITY_PICKUP : itemPickup)) {
+        if (rng() < (pityReady ? pityPickup : itemPickup)) {
         if (kind === "drink") { itemsSinceDrink = 0; const gain = Math.max(0, Math.min(DRINK_STAMINA, maxStamina - stamina)); stamina += gain; coins += Math.floor((DRINK_STAMINA - gain) / 2); drinks++; }
         else if (kind === "magnet") magnetT += magnetT > 0 ? 4 : 8;
         else if (kind === "shield") shield = true;
@@ -119,7 +126,8 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
   }
   return {
     dist: Math.floor(Math.min(dist, 4219)), coins, hits, obstacles, drinks, time: t,
-    points: Math.floor(Math.min(dist, 4219) / 35) + Math.floor(coins * 0.7),
+    points: Math.floor(Math.min(dist, 4219) / 35) + Math.floor(coins * 0.7) +
+      (dist >= 4219 ? finishTimeBonus(t) : 0), // V4 用时奖励只发完赛
     finished: dist >= 4219,
   };
 }
@@ -167,10 +175,19 @@ for (const { label, up } of UPGRADE_SETS) {
   console.log("");
 }
 
-// R9 校准目标：无升级完美走位（0.00）完赛 ≥93%，同时 0.10 保持 10–15%
-console.log(`【R9 校准】饮料 +${DRINK_STAMINA}、保底 ${DRINK_PITY} 次判定、撞击 -${HIT_DAMAGE}：` +
-  `完美完赛 ${calibration[0].toFixed(1)}%（目标 ≥93%），0.10 完赛 ${calibration[0.1].toFixed(1)}%（目标 10–15%）→ ` +
-  (calibration[0] >= 93 && calibration[0.1] >= 10 && calibration[0.1] <= 15 ? "达标 ✅" : "未达标 ❌") + "\n");
+// V1 校准目标（双进带）：无升级完美完赛 93–98%（上界防供给过冲、耐力永不
+// binding），0.10 保持 10–15%，且保底拾取率降到 0.85 时完美仍 ≥93%（敏感性）。
+// 未达标以非零码退出（V1）：红灯不许靠人眼发现、更不许带红提交。
+const sensRng = makeRng(20261225);
+const sensRuns = Array.from({ length: N }, () =>
+  simulateRun(sensRng, { stamina: 0, speed: 0, luck: 0 }, 0, 0.75, 0.45, 0.85));
+const sensPerfect = stats(sensRuns).ge4219;
+const calibrated = calibration[0] >= 93 && calibration[0] <= 98 &&
+  calibration[0.1] >= 10 && calibration[0.1] <= 15 && sensPerfect >= 93;
+console.log(`【V1 校准】饮料 +${DRINK_STAMINA}、保底 ${DRINK_PITY} 次判定、撞击 -${HIT_DAMAGE}：` +
+  `完美完赛 ${calibration[0].toFixed(1)}%（目标 93–98%），0.10 完赛 ${calibration[0.1].toFixed(1)}%（目标 10–15%），` +
+  `保底拾取 0.85 时完美 ${sensPerfect.toFixed(1)}%（目标 ≥93%）→ ` +
+  (calibrated ? "达标 ✅" : "未达标 ❌") + "\n");
 
 // ---- 升级经济：从零开始攒到各档升级要跑多少局（撞击率 0.15 的普通玩家）----
 console.log("【升级经济】普通玩家（撞击率 0.15）逐局攒积分、优先买耐力>幸运>速度：");
@@ -208,11 +225,23 @@ for (const ip of [0.4, 0.6, 0.75, 0.9, 1.0]) {
   console.log(`  拾取率 ${ip.toFixed(2)}：中位 ${s.median}m，≥1000m ${s.ge1000.toFixed(0)}%，完赛 ${s.ge4219.toFixed(0)}%`);
 }
 
-// ---- 速度线收益验证：减耗 -3%/级上限 -24%，Lv.6–8 每级仍有收益（同耐2幸1、撞击率 0.10；耐6档已触天花板看不出梯度）----
-console.log("\n【速度线】耐2幸1、撞击率 0.10，速度等级收益（减耗 -3%/级，Lv.8 触顶 -24%）：");
-for (const lv of [5, 6, 7, 8]) {
-  const rng = makeRng(20261226 + lv * 1000);
+// ---- 速度线收益验证（V4）：同种子配对（每级重置同一种子，级间差不混种子噪声；
+// 注：sim 撞击率不随速度变、竖屏 640 封顶不建模，真实速度收益略低于此）。
+// 积分含完赛用时奖励——验证满耐力档买速度不再掉分。
+console.log("\n【速度线】耐2幸1、撞击率 0.10，同种子配对（减耗 -3%/级，Lv.8 触顶 -24%，积分含用时奖励）：");
+for (const lv of [0, 3, 5, 6, 7, 8]) {
+  const rng = makeRng(20261226);
   const runs = Array.from({ length: N }, () => simulateRun(rng, { stamina: 2, speed: lv, luck: 1 }, 0.1));
   const s = stats(runs);
-  console.log(`  速度 Lv.${lv}（减耗 -${Math.min(24, lv * 3)}%）：中位 ${s.median}m，完赛 ${s.ge4219.toFixed(1)}%，平均积分 ${s.points.toFixed(0)}`);
+  console.log(`  速度 Lv.${lv}（减耗 -${Math.min(24, lv * 3)}%）：中位 ${s.median}m，完赛 ${s.ge4219.toFixed(1)}%，平均积分 ${s.points.toFixed(1)}`);
 }
+console.log("\n【速度线·满耐力】耐6幸3、撞击率 0.10，同种子配对（完赛率触顶时查掉分）：");
+for (const lv of [0, 8]) {
+  const rng = makeRng(20261227);
+  const runs = Array.from({ length: N }, () => simulateRun(rng, { stamina: 6, speed: lv, luck: 3 }, 0.1));
+  const s = stats(runs);
+  console.log(`  速度 Lv.${lv}：完赛 ${s.ge4219.toFixed(1)}%，平均积分 ${s.points.toFixed(1)}`);
+}
+
+// V1 红灯门：校准未达标非零退出（放在最后，报告照常打全）
+if (!calibrated) { console.error("校准未达标，退出码 1（V1）"); process.exit(1); }

@@ -24,7 +24,7 @@ global.matchMedia = () => ({ matches: false });
 global.addEventListener = () => {};
 global.requestAnimationFrame = () => 0;
 global.navigator = {};
-const code = ["achievements.js", "easter.js", "music.js", "theme.js", "app.js"]
+const code = ["achievements.js", "easter.js", "music.js", "theme.js", "scenery.js", "sprites.js", "effects.js", "app.js"]
   .map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n");
 const test = `
 let assert = (c, m) => { if (!c) { console.error("FAIL:", m); process.exit(1); } };

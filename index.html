@@ -8,6 +8,17 @@
 <meta name="description" content="圣诞马拉松跑酷：耐力、道具、里程碑宝箱，跑完 4219 米就是全程马拉松！">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎄</text></svg>">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+// R5-9 首帧预设：竖屏窄屏在 CSS/app.js 之前就把 --game-w 写成 560，
+// 舞台首帧即 378×243，不再先按 900 排 151 高、JS 跑起来再跳 92px。
+// 条件与 app.js isPortraitNarrow() 一致；app.js 之后会接管这个变量。
+try {
+  if (matchMedia("(orientation: portrait) and (max-width: 600px)").matches) {
+    document.documentElement.style.setProperty("--game-w", "560");
+    document.documentElement.style.setProperty("--game-h", "360");
+  }
+} catch (e) {}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,10 +29,22 @@
 
   <!-- 全屏目标层：HUD + 耐力 + 舞台 + 按钮一起进全屏（app.js 需对 #game-shell 请求全屏） -->
   <div class="game-shell" id="game-shell">
+    <!-- R5-4 信息带：竖屏下沉后的死带放最佳/成就进度/小贴士（style.css 控制显隐，
+         下方内联脚本读 localStorage 填充并定时刷新，app.js 不用管） -->
+    <div class="info-band" id="info-band" aria-label="战绩概览">
+      <div class="info-cells">
+        <div class="info-cell"><div class="info-k">🏆 最佳距离</div><div class="info-v" id="info-best">0 m</div></div>
+        <div class="info-cell"><div class="info-k">♾️ 无尽最佳</div><div class="info-v" id="info-endless">—</div></div>
+        <div class="info-cell"><div class="info-k">🎖️ 成就进度</div><div class="info-v" id="info-ach">0 / 22</div></div>
+      </div>
+      <div class="info-progress" aria-hidden="true"><i id="info-progress-fill"></i></div>
+      <p class="info-tip" id="info-tip">💡 贴着障碍擦身而过有连击奖励，蹲着跑更耗耐力，躲完就站起来。</p>
+    </div>
     <div class="hud">
       <span>距离 <strong id="hud-dist">0</strong> m</span>
       <span>金币 <strong id="hud-coins">0</strong></span>
-      <span>最佳 <strong id="hud-best">0</strong> m</span>
+      <!-- R5-13：横屏靠类名藏最佳 pill，不再靠 last-child -->
+      <span class="hud-best-pill">最佳 <strong id="hud-best">0</strong> m</span>
     </div>
     <div class="stamina-row">
       <span>耐力</span>
@@ -73,7 +96,7 @@
     <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
     <div class="upgrade-grid">
       <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15 · 30 分</button>
-      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-4%/级 · 30 分</button>
+      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-3%/级（上限-24%） · 30 分</button>
       <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现 · 30 分</button>
     </div>
     <p class="medals" id="medals"></p>
@@ -103,7 +126,47 @@
 <script src="easter.js"></script>
 <script src="music.js"></script>
 <script src="theme.js"></script>
+<script src="scenery.js"></script>
+<script src="sprites.js"></script>
+<script src="effects.js"></script>
 <script src="app.js"></script>
+<script>
+// R5-4 信息带填充：只读本地存档（与 records.html 同口径：最佳距离 4219 封顶、
+// 无尽最佳单独记），成就总数认 achievements.js 的 ACHIEVEMENTS。
+// 每 4 秒刷新一次，跑完一局不用重载页面数字也会更新；文本没变就不写 DOM。
+(function () {
+  var tips = [
+    "💡 贴着障碍擦身而过有连击奖励，蹲着跑更耗耐力，躲完就站起来。",
+    "💡 连续 5 次判定没喝到饮料，下一次判定必出低空饮料，旱不了太久。",
+    "💡 耐力低于上限的 30% 时，饮料更容易刷出来，残血别慌。",
+    "💡 金币分和距离分差不多各占一半，顺路的金币串值得绕一下。",
+    "💡 速度升级每级耐力消耗 -3%（上限 -24%），跑得快还省耐力。"
+  ];
+  var tipEl = document.getElementById("info-tip");
+  if (tipEl) tipEl.textContent = tips[new Date().getDate() % tips.length];
+  function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; }
+  function set(id, text) {
+    var el = document.getElementById(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+  function render() {
+    var save = {}, ach = {};
+    try { save = JSON.parse(localStorage.getItem("arisu-marathon") || "{}"); } catch (e) {}
+    try { ach = JSON.parse(localStorage.getItem("arisu-marathon-achievements") || "{}"); } catch (e) {}
+    var best = Math.min(4219, num(save.best));
+    var endless = num(save.bestEndless);
+    var total = (window.ACHIEVEMENTS && window.ACHIEVEMENTS.length) || 22;
+    var got = ach.unlocked ? Object.keys(ach.unlocked).length : 0;
+    set("info-best", best + " m");
+    set("info-endless", endless > 4219 ? endless + " m" : "—");
+    set("info-ach", Math.min(got, total) + " / " + total);
+    var fill = document.getElementById("info-progress-fill");
+    if (fill) fill.style.width = Math.min(100, best / 4219 * 100) + "%";
+  }
+  render();
+  setInterval(render, 4000);
+})();
+</script>
 <script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{});}</script>
 </body>
 </html>

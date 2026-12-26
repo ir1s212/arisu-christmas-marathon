@@ -34,14 +34,14 @@ function boot(storage, opts) {
   g.document = { getElementById: (id) => id === "continue-btn"
       ? (els[id] || null) : (els[id] || (els[id] = makeEl(id))),
     createElement: () => makeEl("x"), addEventListener() {}, hidden: false,
-    documentElement: makeEl("html"),
+    documentElement: makeEl("html"), body: makeEl("body"),
     querySelector: (sel) => els[sel] || (els[sel] = makeEl(sel)) };
   els["game"] = Object.assign(makeEl("game"), { width: 900, height: 360, getContext: () => ctxStub });
   els["endless-btn"] = Object.assign(makeEl("endless-btn"), { hidden: true, textContent: "♾️ 继续无尽模式" });
   els["endless-btn"]._cls["endless-btn"] = true;
   g.localStorage = { _: Object.assign({}, storage), getItem(k) { return this._[k] || null; }, setItem(k, v) { this._[k] = v; } };
   const vm = require("vm");
-  const code = ["achievements.js", "easter.js", "music.js", "theme.js", "app.js"]
+  const code = ["achievements.js", "easter.js", "music.js", "theme.js", "scenery.js", "sprites.js", "effects.js", "app.js"]
     .map((f) => fs.readFileSync(path.join(root, f), "utf8")).join("\n");
   vm.createContext(g);
   vm.runInContext(code, g);
@@ -319,11 +319,12 @@ assert(g.eval("running") === true && g.eval("endless") === true, "static endless
 g = boot({}); g.eval("start(); Math.random = () => 0.99;");
 g.eval("for (let i = 0; i < DRINK_PITY; i++) spawnItemCheck();");
 assert(g.eval("items.length") === 0 && g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "gate drought counts toward pity");
-g.eval("spawnItemCheck();");
+assert(g.eval("DRINK_PITY") === 5, "V1: drink pity threshold is 5");
+g.eval("stamina = 50; spawnItemCheck();"); // V6：满耐力不发保底，降到 80% 以下才补发
 assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤" && g.eval("items[0].y") === g.eval("GROUND - 50"), "pity drink forced low despite gate");
 assert(g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "U5: counter stays capped until drunk, not reset on spawn");
 g.eval("spawnItemCheck(); spawnItemCheck();");
-assert(g.eval("items.length") === 1, "U5: no second bottle while pity drink on screen");
+assert(g.eval("items.length") === 1, "U5: no second bottle while pity drink on screen (gate failed)");
 g.eval("items = []; spawnItemCheck();");
 assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤", "U5: missed pity drink re-forced next check");
 
@@ -443,20 +444,28 @@ assert(achNotice4.includes("成就记录失败") && achNotice4.includes("重新�
 const dedup4 = g.eval("appendAchText('<br>🏆 成就记录失败，再次达成条件时重新判定', '<br>🏆 成就记录失败，再次达成条件时重新判定')");
 assert(dedup4.split("成就记录失败").length === 2, "Q3: deferred notice not duplicated: " + dedup4);
 
-// Q6/R4-4 W560 切换重排实体 + 暂停切换给无敌 + 冷却防链式刷
+// Q6/R4-4 + R5 W560 切换重排保到达时间 + 暂停切换给无敌 + 冷却防链式刷
 g = boot({}, { portrait: true }); g.eval("start();");
 g.eval("obstacles = [{x: 600, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; items = [{x: 400, y: GROUND - 50, emoji: '🛡️'}]; coinList = [{x: 300, y: GROUND - 40}]; togglePause(); invulnT = 0;");
 g.matchMedia = () => ({ matches: false });
 g.eval("applyViewportWidth();");
-assert(Math.abs(g.eval("obstacles[0].x") - (130 + 500 * 900 / 560)) < 1, "Q6: obstacle remapped proportionally: " + g.eval("obstacles[0].x"));
-assert(Math.abs(g.eval("items[0].x") - (130 + 300 * 900 / 560)) < 1, "Q6: item remapped proportionally");
-assert(Math.abs(g.eval("coinList[0].x") - (130 + 200 * 900 / 560)) < 1, "Q6: coin remapped proportionally");
+// 低速段横竖有效速度相同（330），保到达时间 = 距玩家距离不变（旧比例重排会拉远）
+assert(Math.abs(g.eval("obstacles[0].x") - 630) < 1, "R5: obstacle arrival time preserved: " + g.eval("obstacles[0].x"));
+assert(Math.abs(g.eval("items[0].x") - 430) < 1, "R5: item arrival time preserved");
+assert(Math.abs(g.eval("coinList[0].x") - 330) < 1, "R5: coin arrival time preserved");
 assert(g.eval("invulnT") >= 0.3, "Q6: paused switch also grants invuln");
 g.eval("invulnT = 0;");
 g.matchMedia = (q) => ({ matches: String(q).includes("portrait") });
 g.eval("applyViewportWidth();");
-assert(g.eval("W") === 560 && Math.abs(g.eval("obstacles[0].x") - 600) < 1, "Q6: switch back remaps entities back");
+assert(g.eval("W") === 560 && Math.abs(g.eval("obstacles[0].x") - 600) < 1, "R5: switch back remaps entities back");
 assert(g.eval("invulnT") === 0, "Q6: viewport invuln cooldown blocks chain farming");
+// 高速段：竖屏 640 封顶、横屏 720，距玩家 640px（1.0s 预警）切横屏应变 720px 仍 1.0s
+g = boot({}, { portrait: true }); g.eval("start(); speed = 720; obstacles = [{x: 740, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; spawnT = 0.5; itemT = 1.0; coinT = 1.0;");
+const spawnTBefore5 = g.eval("spawnT");
+g.matchMedia = () => ({ matches: false });
+g.eval("applyViewportWidth();");
+assert(Math.abs((g.eval("obstacles[0].x") - 130) / 720 - 1.0) < 0.01, "R5: high-speed warning time preserved 1.0s: x=" + g.eval("obstacles[0].x"));
+assert(g.eval("spawnT") < spawnTBefore5, "R5: spawnT compensated for longer landscape travel: " + spawnTBefore5 + "->" + g.eval("spawnT"));
 
 // Q7 start/continueEndless/updateHud 异常隔离
 g = boot({});
@@ -502,12 +511,16 @@ assert(g.eval("items[items.length-1].emoji") === "🧲", "U11: low-stamina pool 
 g.eval("stamina = 100; items = []; itemsSinceDrink = 0; spawnItem();");
 assert(g.eval("items[items.length-1].emoji") === "🛡️", "U11: normal pool at 40% of max (index4=shield)");
 
-// U8 flash 队列过期 + 满队列 info 最后挤
+// U8/V11 flash 队列：info 不过期静默丢（排队再久也重播）+ 满队列 info 最后挤/合并
 g = boot({}); g.eval("start(); flash('宝箱','milestone'); flash('飞鸟教学','info'); flashQueue[0].at -= 7000; update(1.7);");
-assert(g.eval("flashQueue.length") === 0 && g.eval("flashText") !== "飞鸟教学", "U8: expired queued info not replayed");
+assert(g.eval("flashText") === "飞鸟教学", "V11: queued info replays even after 7s, not silently dropped");
 g.eval("clearFlashState(); flash('撞击','bad'); flash('教学1','info'); flash('宝箱','milestone'); flash('撞击2','bad'); flash('教学2','info');");
 const queueTexts4 = g.eval("flashQueue.map((q) => q.text).join(',')");
 assert(queueTexts4.includes("教学1") && queueTexts4.includes("教学2"), "U8: full queue evicts non-info first: " + queueTexts4);
+// V11 全 info 队列满：合并播报不挤最旧
+g.eval("clearFlashState(); flash('当前','bad'); flash('教学A','info'); flash('教学B','info'); flash('教学C','info'); flash('教学D','info');");
+const mergedTexts = g.eval("flashQueue.map((q) => q.text).join(',')");
+assert(mergedTexts.includes("教学A") && mergedTexts.includes("教学D"), "V11: all-info full queue merges instead of dropping: " + mergedTexts);
 
 // R4-2 竖屏速度封顶 640 + 雪球 roll 进 spawnX
 g = boot({}, { portrait: true }); g.eval("start(); speed = 720; burstT = 0; skateT = 0; update(0.001);");
@@ -527,12 +540,14 @@ g.eval("window._arcs = 0; const _arc = ctx.arc; ctx.arc = (...a) => { window._ar
 assert(g.eval("window._arcs") > 0, "R4-9: obstacle ground shadow drawn");
 assert(g.eval("ctx.shadowBlur") === 0, "Q8: draw resets shadowBlur after easter draw");
 
-// R4-13 下滑更早判定（12px）+ canvas 按下涟漪
+// R4-13/R5-11 下滑判定（16px+方向比+速度门）+ canvas 按下涟漪
 g = boot({}); g.eval("start();");
 fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 60 });
 assert(g.eval("player.jumps") === 1 && g.eval("tapRipples.length") >= 1, "R4-13: tap jumps + ripple feedback");
 fire(g, "game", "pointermove", { pointerId: 1, clientX: 100, clientY: 75 });
-assert(g.eval("duckHeld") === true && g.eval("player.jumps") === 0, "R4-13: 15px swipe already ducks + refunds jump");
+assert(g.eval("duckHeld") === false && g.eval("player.jumps") === 1, "R5-11: 15px finger roll does not false-trigger swipe");
+fire(g, "game", "pointermove", { pointerId: 1, clientX: 100, clientY: 78 });
+assert(g.eval("duckHeld") === true && g.eval("player.jumps") === 0, "R5-11: 18px fast swipe ducks + refunds jump");
 
 // 速度减耗 -3%/级上限 -24%：Lv.6/7/8 每级仍减耗
 const drainAtSpeedLv = (lv) => {
@@ -541,5 +556,169 @@ const drainAtSpeedLv = (lv) => {
 };
 assert(drainAtSpeedLv(6) > drainAtSpeedLv(7) && drainAtSpeedLv(7) > drainAtSpeedLv(8), "speed Lv6-8 each still reduces drain");
 assert(Math.abs(drainAtSpeedLv(8) - 1.15 * 0.76 * 0.1) < 0.005, "speed Lv8 drain -24%: " + drainAtSpeedLv(8));
+
+// ---- Round5 回归（V1/V4/V6/V10/V11/R2/R5/R6/R7/R11/R5-1/R5-11/R5-12/R5-14）----
+
+// V6 保底在途不堵门 + 满耐力不发保底
+g = boot({}); g.eval("start(); stamina = 50; itemsSinceDrink = DRINK_PITY; items = [{x: 800, y: GROUND - 50, emoji: '🥤'}]; Math.random = () => 0; spawnItemCheck();");
+assert(g.eval("items.length") === 2 && g.eval("items[1].emoji") !== "🥤", "V6: pity drink in transit, check still spawns non-drink: " + g.eval("items.map(i=>i.emoji).join(',')"));
+assert(g.eval("itemsSinceDrink") === g.eval("DRINK_PITY"), "V6: counter stays capped while drink in transit");
+g.eval("items = []; stamina = maxStamina(); spawnItemCheck();");
+assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") !== "🥤", "V6: full stamina defers pity, spawns non-drink instead");
+g.eval("items = []; stamina = maxStamina() * 0.8; spawnItemCheck();");
+assert(g.eval("items.length") === 1 && g.eval("items[0].emoji") === "🥤", "V6: pity fires once stamina drops to 80%");
+
+// V4 用时奖励分 + 面板性价比提示
+g = boot({});
+assert(g.eval("finishTimeBonus(112)") === 0 && g.eval("finishTimeBonus(102)") === 10 &&
+  g.eval("finishTimeBonus(80)") === 30 && g.eval("finishTimeBonus(120)") === 0, "V4: finish time bonus curve + cap");
+g.eval("save.points = 9999; renderUpgrades();");
+assert(g.els["up-speed"].innerHTML.includes("性价比") && g.els["up-speed"].innerHTML.includes("奖励分"),
+  "V4: speed panel shows cost-effectiveness hint: " + g.els["up-speed"].innerHTML);
+g.eval("start(); runTime = 100; coins = 0; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.els["overlay-text"].innerHTML.includes("用时奖励 11"), "V4: finish settlement includes time bonus: " + g.els["overlay-text"].innerHTML);
+
+// V10 局中关页面落账：pagehide/visibilitychange 且 dist>100 结算，短局只暂停
+g = boot({}); g.eval("start(); dist = 500; coins = 10;");
+fireWindow(g, "pagehide", {});
+assert(g.eval("running") === false && g.eval("save.points") > 0, "V10: pagehide settles run over 100m");
+assert(JSON.parse(g.localStorage._["arisu-marathon"]).points === g.eval("save.points"), "V10: pagehide settlement persisted");
+const ptsHide = g.eval("save.points");
+fireWindow(g, "pagehide", {});
+assert(g.eval("save.points") === ptsHide, "V10: double pagehide does not double-settle");
+g = boot({}); g.eval("start(); dist = 500; coins = 10;");
+g.document.hidden = true;
+fireWindow(g, "visibilitychange", {});
+assert(g.eval("running") === false && g.eval("save.points") > 0 && g.els["overlay"].hidden === false, "V10: visibility hidden settles + shows overlay");
+g = boot({}); g.eval("start(); dist = 50;");
+g.document.hidden = true;
+fireWindow(g, "visibilitychange", {});
+assert(g.eval("running") === true && g.eval("paused") === true && g.eval("save.points") === 0, "V10: short run only auto-pauses");
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05); continueEndless(); dist = 4500;");
+fireWindow(g, "pagehide", {});
+assert(g.eval("running") === false && g.eval("save.bestEndless") === 4500, "V10: endless segment settled on pagehide");
+
+// R7 loopAcc 异常不膨胀 + 步数封顶
+g = boot({});
+g.eval("start(); const bad = {emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}; Object.defineProperty(bad, 'x', { get() { throw new Error('boom'); } }); obstacles = [bad]; lastTs = 1000; loopAcc = 0;");
+for (let i = 1; i <= 10; i++) g.eval("loop(" + (1000 + i * 16.7) + ")");
+assert(g.eval("loopAcc") <= g.eval("STEP"), "R7: loopAcc does not inflate on update throw: " + g.eval("loopAcc"));
+assert(g.eval("running") === true, "R7: loop survives throwing update");
+g = boot({}); g.eval("start(); obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; stamina = 10000; runTime = 0; loopAcc = 10; lastTs = 1000; loop(1016.7);");
+assert(g.eval("runTime") <= 0.26 && g.eval("loopAcc") < g.eval("STEP"), "R7: single frame catch-up capped at 0.25s: runTime=" + g.eval("runTime"));
+
+// R2 persist 文案时机：中间失败最终成功报已落账；中间成功最终失败报存档失败
+g = boot({}); g.eval("start();");
+{
+  const orig = g.localStorage.setItem.bind(g.localStorage); let n = 0;
+  g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon" && ++n === 1) throw new Error("quota"); orig(k, v); };
+}
+g.eval("runTime = 100; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.els["overlay-text"].innerHTML.includes("已落账") && !g.els["overlay-text"].innerHTML.includes("存档失败"),
+  "R2: final persist success wins the wording: " + g.els["overlay-text"].innerHTML);
+assert(JSON.parse(g.localStorage._["arisu-marathon"]).points === g.eval("save.points"), "R2: storage holds full total incl. achievement reward");
+g = boot({}); g.eval("start();");
+{
+  const orig = g.localStorage.setItem.bind(g.localStorage); let n = 0;
+  g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon" && ++n === 2) throw new Error("quota"); orig(k, v); };
+}
+g.eval("runTime = 100; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(g.els["overlay-text"].innerHTML.includes("存档失败") && !g.els["overlay-text"].innerHTML.includes("已落账"),
+  "R2: final persist failure reported, no false settled claim: " + g.els["overlay-text"].innerHTML);
+// R2 升级失败 DOM 可见 + start 落盘失败 flash
+g = boot({}); g.eval("save.points = 500; renderUpgrades();");
+{
+  const orig = g.localStorage.setItem.bind(g.localStorage);
+  g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon") throw new Error("quota"); orig(k, v); };
+}
+g.els["up-stamina"]._h.click({ preventDefault() {} });
+assert(g.eval("flashText").includes("存档失败"), "R2: upgrade persist failure flashes");
+assert(g.els[".rotate-hint"] && g.els[".rotate-hint"].textContent.includes("存档失败"), "R2: upgrade failure visible in DOM hint (not just canvas)");
+assert(g.els["sr-status"] && g.els["sr-status"].textContent.includes("存档失败"), "R2: upgrade failure announced to aria-live");
+g = boot({});
+{
+  const orig = g.localStorage.setItem.bind(g.localStorage);
+  g.localStorage.setItem = (k, v) => { if (k === "arisu-marathon") throw new Error("quota"); orig(k, v); };
+}
+g.eval("start();");
+assert(g.eval("running") === true && g.eval("flashText").includes("存档失败"), "R2: start persist failure not silent");
+
+// R6 start/continueEndless DOM 顺序：overlay 先藏、单项故障不拖其余
+g = boot({}); g.eval("$('overlay')");
+g.els["overlay"].hidden = false; // 结算页可见
+Object.defineProperty(g.els["pause-btn"], "textContent", { set() { throw new Error("dom boom"); }, get() { return ""; } });
+g.eval("start();");
+assert(g.els["overlay"].hidden === true && g.eval("running") === true, "R6: overlay hidden before syncToolButtons can throw: hidden=" + g.els["overlay"].hidden + " running=" + g.eval("running"));
+g = boot({}); g.eval("$('overlay')");
+Object.defineProperty(g.els["overlay"], "hidden", { set() { throw new Error("dom boom"); }, get() { return true; } });
+g.eval("start();");
+assert(g.eval("running") === true && g.eval("rafId") !== 0 && g.els["pause-btn"].textContent.includes("暂停"),
+  "R6: overlay setter throw does not block rest of start");
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+Object.defineProperty(g.els["overlay"], "hidden", { set() { throw new Error("dom boom"); }, get() { return true; } });
+g.eval("continueEndless();");
+assert(g.eval("running") === true && g.eval("endless") === true && g.eval("flashText").includes("无尽模式"),
+  "R6: continueEndless survives overlay setter throw");
+
+// R11 updateHud 每帧一次：update() 不写 HUD，loop 一帧只写一次 boxShadow
+g = boot({}); g.eval("start(); stamina = 10; dist = 500;");
+g.els["hud-dist"].textContent = "X";
+g.eval("update(0.001);");
+assert(g.els["hud-dist"].textContent === "X", "R11: update() substep does not write HUD");
+let shadowWrites = 0;
+Object.defineProperty(g.els["stamina-fill"].style, "boxShadow", { set() { shadowWrites++; }, get() { return ""; } });
+g.eval("obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; lastTs = 1000; loopAcc = 0; loop(1016.7);");
+assert(shadowWrites <= 1, "R11: boxShadow written at most once per frame (2 substeps): " + shadowWrites);
+assert(g.els["hud-dist"].textContent !== "X", "R11: loop refreshes HUD once per frame");
+
+// R5-1 边缘标记常亮 + 按到达变色 + 类型图标 + eta 门控
+g = boot({}); g.eval("start(); window._texts = []; ctx.fillText = (t, x, y) => { window._texts.push([String(t), ctx.fillStyle]); };");
+g.eval("obstacles = [{x: 920, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; curSpeedNow = 720; window._texts = []; draw();");
+let marker = g.eval("window._texts.filter(([t]) => t.includes('◀'))");
+assert(marker.length === 1 && marker[0][0].includes("🎄"), "R5-1: ground marker always drawn with type icon: " + JSON.stringify(marker));
+assert(String(marker[0][1]).includes("255,217,77"), "R5-1: eta>0.6 marker yellow: " + marker[0][1]);
+g.eval("obstacles = [{x: 920, emoji: '⚪', snowball: true, flying: false, w: 56, h: 62, y: GROUND, roll: 170, spin: 0}]; curSpeedNow = 3000; window._texts = []; draw();");
+marker = g.eval("window._texts.filter(([t]) => t.includes('◀'))");
+assert(marker.length === 1 && marker[0][0].includes("⚪"), "R5-1: snowball marker has own icon: " + JSON.stringify(marker));
+assert(String(marker[0][1]).includes("255,107,107"), "R5-1: eta<=0.35 marker red: " + marker[0][1]);
+g.eval("obstacles = [{x: 1400, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; curSpeedNow = 720; window._texts = []; draw();");
+assert(g.eval("window._texts.filter(([t]) => t.includes('◀')).length") === 0, "R5-1/R5-12: far obstacle eta>1.1 no early marker");
+
+// R5-12 spawnInterval 算外推：爆发速度下到达间隔守恒
+g = boot({});
+const burstInterval = g.eval("spawnInterval('ground','ground',1116,1.2,0,0,820)");
+const burstTravelNext = (Math.max(950, 130 + 1116 * 0.95) - 130) / 1116;
+assert(Math.abs((burstInterval + burstTravelNext - 820 / 1116) - 1.2) < 0.01,
+  "R5-12: burst arrival gap conserved with extrapolated spawnX: interval=" + burstInterval);
+
+// R5-14 跑动锁滚动 class：start/continue 加、结算/完赛移除
+g = boot({});
+assert(!g.document.body._cls["is-running"], "R5-14: no scroll lock before start");
+g.eval("start();");
+assert(g.document.body._cls["is-running"] && g.document.documentElement._cls["is-running"] && g.els["game-shell"]._cls["is-running"],
+  "R5-14: is-running class on html/body/shell while running");
+g.eval("dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
+assert(!g.document.body._cls["is-running"], "R5-14: lock released at finish pending choice");
+g.eval("continueEndless();");
+assert(g.document.body._cls["is-running"], "R5-14: lock re-applied in endless");
+g.eval("dist = 4300; stamina = 0.01; obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; update(0.05);");
+assert(!g.document.body._cls["is-running"], "R5-14: lock released at settlement");
+
+// 画面重构集成：scenery/sprites/effects 真加载，全实体 draw + loop 特效推进不抛；
+// 里程碑烟花/fanfare 路径、拾取 burst/arpeggio 路径真跑；三模块全缺回退旧绘制不崩
+g = boot({});
+assert(g.eval("typeof ArisuScenery === 'object' && typeof ArisuSprites === 'object' && typeof ArisuEffects === 'object'"),
+  "visual modules loaded in harness");
+g.eval("start(); coinList = [{x: 300, y: 200}]; items = [{x: 400, y: 200, emoji: '🥤'}];" +
+  "obstacles = [{x: 500, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}," +
+  "{x: 600, emoji: '🦉', flying: true, w: 44, h: 36, y: GROUND - 52}," +
+  "{x: 700, emoji: '⚪', snowball: true, flying: false, w: 56, h: 62, y: GROUND, roll: 120, spin: 0}];" +
+  "burstT = 1; shield = true; hatT = 1; draw(); lastTs = performance.now(); loop(lastTs + 16.7);");
+assert(g.eval("running") === true, "visual: draw+loop with all entities keeps running");
+g.eval("dist = 499.9; speed = 720; stamina = 100; burstT = 0; skateT = 0; obstacles = []; items = []; coinList = [{x: player.x + 20, y: player.y - 34}]; coins = 0; update(0.05);");
+assert(g.eval("milestonesHit.has(500) && fxAnimUntil > performance.now()"), "visual: milestone burst arms fxAnimUntil");
+assert(g.eval("coins") >= 6, "visual: milestone chest + coin pickup still settle: " + g.eval("coins"));
+g.eval("ArisuScenery = undefined; ArisuSprites = undefined; ArisuEffects = undefined; draw();");
+assert(true, "visual: modules missing -> legacy draw fallback does not throw");
 
 console.log("STATE OK");

@@ -6,21 +6,29 @@
 // 策略（N9+M5+Q4+Q5）：同源 GET 网络优先、缓存兜底。网络 3 秒未回先给
 // 缓存、后台继续拉新版更新缓存（弱网/captive portal 不白屏）；网络失败或
 // 4xx/5xx 时回退缓存（404 也不把错误页给玩家，有缓存用缓存）。
-// 同代际（Q4）：竞速决策按导航统一，不逐请求独立竞速——导航超时/失败
-// 用了缓存（旧代际 HTML），随后 15 秒窗口内的已知子资源也优先缓存
-// （纯缓存优先、不后台更新，免得缓存被新版逐个换掉），整页同代际；
-// 导航拿到网络新版则清窗口，子资源照常网络优先。窗口只活在 SW 内存里，
-// SW 重启即失效——子资源请求紧跟导航，窗口够用即可。
-// 超时有界（Q5）：cache.match 也竞速（1.5 秒），Cache Storage 卡死时
-// 不无限挂；网络与缓存都拿不到时总时限 6 秒到点给 503，不白屏到底。
-// 强刷（Q5）：带 ?v= 的已知路径请求尊重强刷语义——绝不回退旧缓存
-// （4xx 透传、超时等网络、失败给 503 让问题可见），成功仍更新规范
-// 缓存条目；也不受同代际窗口影响。
+// 同代际（Q4+R3）：竞速决策按导航统一，不逐请求独立竞速——导航超时/失败
+// 用了缓存（旧代际 HTML），随后 15 秒窗口内的已知子资源也优先缓存，
+// 整页同代际；导航拿到网络新版则清窗口，子资源照常网络优先。窗口按
+// clientId 分开记（一个标签页慢导航不串扰另一个标签页），只活在 SW
+// 内存里，SW 重启即失效——子资源请求紧跟导航，窗口够用即可。
+// 后台更新不拆代际（R3）：任一同代际窗口活跃期间冻结全部缓存写入，
+// 且只有真正被 serve 的网络响应才写缓存——导航超时先给缓存后，后台
+// 到达的新 HTML 只丢弃不入缓存，二次慢导航拿到的仍是旧 HTML + 旧
+// 子资源，不会被自己的后台更新拆成新 HTML + 旧 JS。窗口内子资源
+// 缓存缺失（预缓存部分失败）宁可 503 也不拿网络新版混搭旧 HTML。
+// 超时有界（Q5+R4）：cache.match 竞速（1.5 秒），cache.put 不阻塞响应
+// （先给网络响应、写入转 waitUntil 后台，挂起也不丢已到达的响应）；
+// 网络与缓存都拿不到时总时限 6 秒到点给 503，不白屏到底。
+// 强刷（Q5+R4）：带 ?v= 的已知路径请求尊重强刷语义——绝不回退旧缓存
+// （4xx 透传、超时等网络、失败给 503 让问题可见），且响应不写规范
+// 缓存条目（强刷/发版验证版本不污染所有人的离线缓存）；不受同代际
+// 窗口影响。
 // 只有 PRECACHE 清单内的已知静态路径才入缓存且剥 query（?v=9 不另存条目）；
 // 未知 GET 不入缓存、query 不剥（id=1/id=2 绝不串体），只透传/兜底。
-const CACHE_VERSION = "v8"; // v8：Q4 同代际窗口 + Q5 超时有界/强刷，顺带清 v7 旧条目
+const CACHE_VERSION = "v10"; // v10：画面重构三模块 scenery/sprites/effects 入预缓存，顺带清 v9 旧条目
 const NETWORK_TIMEOUT_MS = 3000;
 const CACHE_TIMEOUT_MS = 1500;
+const PUT_WAIT_MS = 5000; // R4：cache.put 后台写入的 waitUntil 上限，挂起不钉死 SW
 const TOTAL_DEADLINE_MS = 6000;
 const GENERATION_WINDOW_MS = 15000;
 const CACHE_PREFIX = "arisu-christmas-marathon-";
@@ -34,6 +42,9 @@ const PRECACHE_URLS = [
   "./easter.js",
   "./music.js",
   "./theme.js",
+  "./scenery.js",
+  "./sprites.js",
+  "./effects.js",
   "./records.html",
   "./manifest.webmanifest",
 ];
@@ -72,16 +83,23 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// 把 ok 的响应写入指定缓存 key，并把 put 的 Promise 链 return 出去，
-// 调用方 await 它，SW 不会在写入完成前被杀；put 失败（如 206）只吞不抛。
-function putIfOk(cacheKey, response) {
-  if (!response || response.status !== 200) return Promise.resolve(response);
-  const copy = response.clone();
-  return caches
+// 把 ok 的响应写入指定缓存 key（R4）：不阻塞响应——调用方先把网络响应
+// 给页面，写入转 waitUntil 后台跑；cache.put 挂起（Cache Storage 卡死）
+// 也不丢已到达的响应。waitUntil 本身竞速 PUT_WAIT_MS 封顶，put 永远
+// 不 settle 也不会把 SW 钉死。shouldWrite 在真正 put 前再查一次
+// （同代际窗口可能在 open 期间开启，R3 冻结）。put 失败（如 206）只吞。
+function putIfOk(cacheKey, response, event, shouldWrite) {
+  if (!response || response.status !== 200) return;
+  let copy;
+  try { copy = response.clone(); } catch (e) { return; }
+  const put = caches
     .open(CACHE_NAME)
-    .then((cache) => cache.put(cacheKey, copy))
-    .catch(() => {})
-    .then(() => response);
+    .then((cache) => {
+      if (shouldWrite && !shouldWrite()) return undefined;
+      return cache.put(cacheKey, copy);
+    })
+    .catch(() => {});
+  if (event && event.waitUntil) event.waitUntil(withTimeout(put, PUT_WAIT_MS));
 }
 
 // 离线且无缓存时的兜底响应：永远给一个真 Response，绝不 respondWith(undefined)。
@@ -92,10 +110,21 @@ function offlineResponse() {
   });
 }
 
-// 同代际窗口（Q4）：导航用了缓存时记下截止时刻，窗口内已知子资源
-// 优先缓存。只存内存——SW 被杀重启后窗口消失，最坏退回逐请求竞速，
-// 不会比改之前更差。
-let preferCacheUntil = 0;
+// 同代际窗口（Q4+R3）：按 client 分开记截止时刻（clientId ->
+// preferCacheUntil），一个标签页慢导航开的窗口不串扰另一个标签页。
+// 只存内存——SW 被杀重启后窗口消失，最坏退回逐请求竞速，不会更差。
+// 任一窗口活跃期间冻结全部缓存写入（cache 是跨 client 共享的，
+// 别的 client 的网络更新同样会拆掉本 client 的旧代际）。
+const generationWindows = new Map();
+function pruneGenerationWindows(now) {
+  for (const [key, until] of generationWindows) {
+    if (until <= now) generationWindows.delete(key);
+  }
+}
+function anyGenerationWindowActive() {
+  pruneGenerationWindows(Date.now());
+  return generationWindows.size > 0;
+}
 
 // Promise 竞速超时：到点 resolve(null)，不 reject（调用方按「没拿到」处理）
 function withTimeout(promise, ms) {
@@ -138,9 +167,22 @@ self.addEventListener("fetch", (event) => {
   else cacheKey = url.href;
   const mayCache = isKnown;
 
-  // 强刷（Q5）：?v= 是发版强刷的通行写法，带它的已知路径请求绝不回退
-  // 旧缓存——剥 query + 4xx 回退会把强刷吃掉，用户拿到旧版还无提示。
+  // 强刷（Q5+R4）：?v= 是发版强刷的通行写法，带它的已知路径请求绝不
+  // 回退旧缓存——剥 query + 4xx 回退会把强刷吃掉，用户拿到旧版还无
+  // 提示；响应也不写规范缓存条目（强刷版本不污染离线缓存，R4）。
   const forceFresh = isKnown && url.searchParams.has("v");
+  const cacheable = mayCache && !forceFresh;
+
+  // 本 client 的代际窗口 key：导航的子资源挂在 resultingClientId 下，
+  // 二次导航的 clientId 是旧 client——两个 key 都查都记（R3 跨 client
+  // 不串扰；id 都拿不到时退回共享桶，最坏等于旧全局窗口）。
+  const clientKeys = [event.resultingClientId, event.clientId].filter(Boolean);
+  const windowKeys = clientKeys.length ? clientKeys : ["__unknown__"];
+  function ownWindowActive() {
+    const now = Date.now();
+    pruneGenerationWindows(now);
+    return windowKeys.some((key) => (generationWindows.get(key) || 0) > now);
+  }
 
   // 缓存兜底：先同 key，导航再退 index（未知导航路径/404 时至少给游戏首页）。
   // Q5：cache.match 也竞速超时——Cache Storage 卡死（存储压力/损坏）时
@@ -156,56 +198,69 @@ self.addEventListener("fetch", (event) => {
     );
   }
 
-  // 同代际（Q4）：导航刚用了缓存（旧代际 HTML）、窗口未过期时，已知
-  // 子资源纯缓存优先——不发网络、不后台更新，整页同代际；缓存里没有
-  // 才落到下面的网络竞速。?v= 强刷不受窗口影响。
-  if (!isNavigate && isKnown && !forceFresh && Date.now() < preferCacheUntil) {
+  // 同代际（Q4+R3）：本 client 导航刚用了缓存（旧代际 HTML）、窗口未
+  // 过期时，已知子资源纯缓存——不发网络、不后台更新，整页同代际；
+  // 缓存缺失（预缓存部分失败）宁可 503 也不拿网络新版混搭旧 HTML。
+  // ?v= 强刷不受窗口影响。
+  if (!isNavigate && isKnown && !forceFresh && ownWindowActive()) {
     event.respondWith(
-      cachedFallback().then((cached) => cached || networkRace())
+      cachedFallback().then((cached) => cached || offlineResponse())
     );
     return;
   }
   event.respondWith(networkRace());
 
+  // 只有真正被 serve 的网络响应才写缓存（R3）：导航超时先给缓存后，
+  // 后台到达的新版只丢弃、不入缓存，二次慢导航仍是旧 HTML + 旧子
+  // 资源；任一同代际窗口活跃期间冻结全部写入（跨 client 共享 cache）。
+  // put 不阻塞响应（R4，见 putIfOk）。
+  function serveNetworkResult(result) {
+    if (result.cacheable && !anyGenerationWindowActive()) {
+      putIfOk(cacheKey, result.response, event, () => !anyGenerationWindowActive());
+    }
+    return result.response;
+  }
+
   // 网络优先竞速：3 秒内网络回来用网络（含其缓存兜底结果）；超时先给
-  // 缓存、network 在后台继续更新；缓存也没有就等网络，但总时限到点
-  // 给 503（Q5：网络挂起 + cache.match 挂起时不无限白屏）。
+  // 缓存、network 后台跑完但结果丢弃不入缓存（R3）；缓存也没有就等
+  // 网络，但总时限到点给 503（Q5：网络挂起 + cache.match 挂起时不
+  // 无限白屏）。
   function networkRace() {
     const startedAt = Date.now();
     // network 结果带标记：fromCache 表示最终给的是缓存（4xx/断网回退），
-    // 导航据此决定要不要开同代际窗口
+    // 导航据此决定要不要开同代际窗口；cacheable 表示 serve 时可写缓存
     const network = fetch(request)
       .then((response) => {
         if (response.status >= 400) {
           // 4xx/5xx：有缓存用缓存（部署路径写错也不全员看 404），没缓存才透传错误；
           // ?v= 强刷时 cachedFallback 恒 null，错误透传让问题可见
           return cachedFallback().then((cached) =>
-            cached ? { response: cached, fromCache: true } : { response, fromCache: false }
+            cached
+              ? { response: cached, fromCache: true, cacheable: false }
+              : { response, fromCache: false, cacheable: false }
           );
         }
-        if (mayCache) {
-          return putIfOk(cacheKey, response).then((r) => ({ response: r, fromCache: false }));
-        }
-        return { response, fromCache: false };
+        return { response, fromCache: false, cacheable };
       })
       .catch(() =>
         // 断网：回退缓存；未知路径/无缓存给 503 兜底，绝不 undefined
         cachedFallback().then((cached) =>
           cached
-            ? { response: cached, fromCache: true }
-            : { response: offlineResponse(), fromCache: false }
+            ? { response: cached, fromCache: true, cacheable: false }
+            : { response: offlineResponse(), fromCache: false, cacheable: false }
         )
       );
-    // 后台更新也要活到写完缓存：超时先给缓存时，network 仍在 waitUntil 里跑完
-    event.waitUntil(network.catch(() => {}));
+    // 后台 network 活到跑完（结果可能被丢弃，见 serveNetworkResult）；
+    // waitUntil 封顶防网络挂起钉死 SW
+    event.waitUntil(withTimeout(network.catch(() => {}), TOTAL_DEADLINE_MS + NETWORK_TIMEOUT_MS));
 
     return (async () => {
       const winner = await withTimeout(network, NETWORK_TIMEOUT_MS);
       if (winner) {
         noteGeneration(winner.fromCache);
-        return winner.response;
+        return serveNetworkResult(winner);
       }
-      // 网络超时：有缓存先给缓存（导航则开同代际窗口），network 后台继续
+      // 网络超时：有缓存先给缓存（导航则开同代际窗口），后台新版丢弃
       const cached = await cachedFallback();
       if (cached) {
         noteGeneration(true);
@@ -216,16 +271,22 @@ self.addEventListener("fetch", (event) => {
       const late = remain > 0 ? await withTimeout(network, remain) : null;
       if (late) {
         noteGeneration(late.fromCache);
-        return late.response;
+        return serveNetworkResult(late);
       }
       return offlineResponse();
     })();
   }
 
-  // 导航代际记账：用了缓存开窗口（子资源跟缓存代际），拿到网络新版
-  // 关窗口（子资源跟网络代际）。子资源不记账，窗口只由导航决定。
+  // 导航代际记账（按 client，R3）：用了缓存给本 client 开窗口（子资源
+  // 跟缓存代际），拿到网络新版关本 client 窗口（子资源跟网络代际，
+  // 且本 client 的写入不再被自己的窗口冻结）。子资源不记账。
   function noteGeneration(fromCache) {
     if (!isNavigate) return;
-    preferCacheUntil = fromCache ? Date.now() + GENERATION_WINDOW_MS : 0;
+    if (fromCache) {
+      const until = Date.now() + GENERATION_WINDOW_MS;
+      windowKeys.forEach((key) => generationWindows.set(key, until));
+    } else {
+      windowKeys.forEach((key) => generationWindows.delete(key));
+    }
   }
 });

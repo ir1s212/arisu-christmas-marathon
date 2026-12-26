@@ -9,25 +9,57 @@
   --gold: #ffd94d;
   --mint: #a8e6b0;
   --red: #ff6b6b;
+  /* UI质感（线4）：玻璃拟态共用令牌，只管颜色/光影，不参与布局尺寸 */
+  --glass: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03) 45%, rgba(90,169,230,.06));
+  --glass-line: rgba(190,220,245,.28);
+  --glass-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.18), 0 8px 20px rgba(2,8,20,.35);
+  --glow-gold: 0 0 14px rgba(255,217,77,.45);
+  --glow-mint: 0 0 14px rgba(168,230,176,.40);
   /* Q13：逻辑宽高唯一真相在 app.js，它把 --game-w/--game-h 写到 <html> 内联；
      这里只给 JS 执行前的首帧默认值（900×360，与 canvas 属性一致）。
      舞台 aspect-ratio 读变量，改逻辑宽只改 JS 一处，CSS 不再硬编码 560/360。 */
   --game-w: 900;
   --game-h: 360;
 }
+/* R5-9 首帧默认值例外：竖屏窄屏在 app.js 执行前就按 560 排版，舞台不再 151→243 跳高。
+   条件与 app.js isPortraitNarrow() 一字不差；JS 跑起来后写 <html> 内联变量覆盖这里。 */
+@media (orientation: portrait) and (max-width: 600px) {
+  :root { --game-w: 560; }
+}
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  background:
-    radial-gradient(900px 420px at 50% -120px, rgba(168, 230, 176, .14), transparent 60%),
-    radial-gradient(700px 380px at 85% 0, rgba(255, 107, 107, .10), transparent 60%),
-    linear-gradient(180deg, #0a1626 0%, #12263f 60%, #1a3350 100%);
+  /* 深蓝夜空：顶部极光晕 + 三层平铺星点（background-size 错开成不规则星野）+ 纵深渐变 */
+  background-color: #081222;
+  background-image:
+    radial-gradient(900px 420px at 50% -120px, rgba(168, 230, 176, .16), transparent 60%),
+    radial-gradient(700px 380px at 85% 0, rgba(255, 107, 107, .11), transparent 60%),
+    radial-gradient(640px 460px at 8% 18%, rgba(90, 169, 230, .12), transparent 62%),
+    radial-gradient(1.5px 1.5px at 22px 34px, rgba(255,255,255,.95), transparent 60%),
+    radial-gradient(1px 1px at 118px 86px, rgba(210,232,255,.8), transparent 60%),
+    radial-gradient(1.2px 1.2px at 64px 150px, rgba(255,240,200,.75), transparent 60%),
+    radial-gradient(1px 1px at 168px 22px, rgba(255,255,255,.55), transparent 60%),
+    linear-gradient(180deg, #060f1e 0%, #0a1a30 42%, #122a47 72%, #1a3656 100%);
+  background-size: auto, auto, auto, 190px 190px, 260px 260px, 320px 320px, 150px 150px, auto;
+  background-position: 0 0, 0 0, 0 0, 0 0, 70px 40px, 30px 110px, 110px 70px, 0 0;
   color: var(--ink);
   min-height: 100vh;
   min-height: 100dvh;
+  /* R5-14：禁下拉刷新/滚动链，局中锁滚动见文件后段 html:has(#overlay[hidden]) */
+  overscroll-behavior-y: none;
 }
-::selection { background: rgba(255, 217, 77, .35); }
+::selection { background: rgba(255, 217, 77, .40); color: #fff8dd; }
+/* 滚动条美化（尺寸只影响滚动条本身）：深蓝轨道 + 金绿渐变滑块 */
+html { scrollbar-width: thin; scrollbar-color: #3d648c #0a1626; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: linear-gradient(180deg, #081222, #10233a); }
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #5aa9e6, #33506f 55%, #2c5a46);
+  border-radius: 999px; border: 2px solid #0a1626;
+}
+::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, #ffd94d, #5aa9e6); }
+.overlay::-webkit-scrollbar { width: 6px; }
 .wrap {
   max-width: 1600px; margin: 0 auto; text-align: center;
   /* viewport-fit=cover 后四边都避开刘海/Home 条（视觉14） */
@@ -46,29 +78,44 @@ body {
 }
 .garland::before {
   content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 14px;
-  border-top: 2px solid rgba(168, 230, 176, .45);
+  border-top: 2px solid rgba(168, 230, 176, .55);
   border-radius: 50%;
+  filter: drop-shadow(0 1px 3px rgba(168,230,176,.35));
   pointer-events: none;
 }
 .garland i {
   width: 11px; height: 11px; border-radius: 50%;
-  margin-top: 9px;
+  margin-top: 9px; position: relative;
+  /* 玻璃灯泡：左上高光点，底色由 nth-child 给 */
+  background-image: radial-gradient(circle at 32% 28%, rgba(255,255,255,.95), rgba(255,255,255,0) 42%);
   animation: bulb-twinkle 1.6s ease-in-out infinite alternate;
 }
-.garland i:nth-child(4n+1) { background: var(--red);  box-shadow: 0 0 12px var(--red); }
-.garland i:nth-child(4n+2) { background: var(--gold); box-shadow: 0 0 12px var(--gold); animation-delay: .4s; }
-.garland i:nth-child(4n+3) { background: #5aa9e6;     box-shadow: 0 0 12px #5aa9e6; animation-delay: .8s; }
-.garland i:nth-child(4n)   { background: var(--mint); box-shadow: 0 0 12px var(--mint); animation-delay: 1.2s; }
-@keyframes bulb-twinkle { from { opacity: .45; transform: scale(.85); } to { opacity: 1; transform: scale(1.12); } }
+/* 灯座小帽（绝对定位，不占布局） */
+.garland i::before {
+  content: ""; position: absolute; left: 50%; top: -4px;
+  width: 5px; height: 4px; transform: translateX(-50%);
+  background: linear-gradient(180deg, #6b8299, #33475e); border-radius: 1px 1px 0 0;
+}
+.garland i:nth-child(4n+1) { background-color: var(--red);  box-shadow: 0 0 14px var(--red), 0 0 30px rgba(255,107,107,.35); }
+.garland i:nth-child(4n+2) { background-color: var(--gold); box-shadow: 0 0 14px var(--gold), 0 0 30px rgba(255,217,77,.35); animation-delay: .4s; }
+.garland i:nth-child(4n+3) { background-color: #5aa9e6;     box-shadow: 0 0 14px #5aa9e6, 0 0 30px rgba(90,169,230,.35); animation-delay: .8s; }
+.garland i:nth-child(4n)   { background-color: var(--mint); box-shadow: 0 0 14px var(--mint), 0 0 30px rgba(168,230,176,.35); animation-delay: 1.2s; }
+@keyframes bulb-twinkle {
+  from { opacity: .5; transform: scale(.85); filter: brightness(.8); }
+  to   { opacity: 1;  transform: scale(1.14); filter: brightness(1.25); }
+}
 
 h1 {
   font-size: clamp(23px, 5.4vw, 32px);
   margin: 0 0 6px; letter-spacing: 1px; line-height: 1.3;
-  text-shadow: 0 2px 18px rgba(255, 217, 77, .25);
+  text-shadow: 0 2px 10px rgba(0,0,0,.55), 0 0 22px rgba(255, 217, 77, .30), 0 0 44px rgba(90,169,230,.22);
 }
-h1 .title-accent { color: var(--gold); }
+h1 .title-accent {
+  color: var(--gold);
+  text-shadow: 0 0 10px rgba(255,217,77,.65), 0 0 26px rgba(255,180,60,.40), 0 2px 8px rgba(0,0,0,.5);
+}
 .sub { color: var(--muted); margin: 0 0 16px; line-height: 1.6; font-size: clamp(14px, 3.6vw, 16px); }
-.sub strong { color: var(--gold); }
+.sub strong { color: var(--gold); text-shadow: 0 0 10px rgba(255,217,77,.45); }
 
 /* ---- 游戏壳：HUD+耐力+舞台+按钮同层，全屏一起进来（视觉2） ---- */
 .game-shell { position: relative; }
@@ -76,7 +123,8 @@ h1 .title-accent { color: var(--gold); }
   background: #0a1626;
   width: 100%; height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  /* R5-13：最佳 pill 已藏，HUD 列收窄、耐力列拿走余量（旧 1fr/1.2fr 是三 pill 时代的） */
+  grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.45fr);
   grid-template-areas:
     "hud stamina"
     "stage stage"
@@ -100,10 +148,10 @@ h1 .title-accent { color: var(--gold); }
   grid-area: hud; justify-content: flex-start; flex-wrap: nowrap;
   /* R4-11：字号降一档 + overflow 不藏，pill 实际高 ~22px 塞进 26px 行不裁边；
      无尽五位数距离 + 三位数金币也不再顶进耐力列（横屏另藏「最佳」pill） */
-  margin: 0; font-size: 12px; align-self: center; height: auto; overflow: visible; min-width: 0; gap: 6px;
+  margin: 0; font-size: 13px; align-self: center; height: auto; overflow: visible; min-width: 0; gap: 6px;
 }
 .game-shell:fullscreen .hud span, .game-shell:-webkit-full-screen .hud span { padding: 2px 8px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 13px; }
+.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 14px; }
 .game-shell:fullscreen .stamina-row, .game-shell:-webkit-full-screen .stamina-row {
   grid-area: stamina; width: 100%; max-width: none; min-width: 0; margin: 0;
   align-self: center; font-size: 12px; height: auto; flex-wrap: nowrap; /* overflow 不藏：低耐力光晕要溢出条外（R2-7） */
@@ -120,8 +168,9 @@ h1 .title-accent { color: var(--gold); }
   display: none; position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%;
   transform: translateX(-50%); white-space: normal; overflow: visible;
   max-width: min(92vw, 560px); padding: 10px 16px; margin: 0;
-  background: rgba(8, 18, 32, .88); border: 1px solid rgba(255, 217, 77, .5);
-  border-radius: 999px; box-shadow: 0 10px 24px rgba(0, 0, 0, .45);
+  background: var(--glass), rgba(8, 18, 32, .80); border: 1px solid rgba(255, 217, 77, .55);
+  border-radius: 999px; box-shadow: var(--glass-shadow), var(--glow-gold);
+  backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35);
 }
 .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls {
   grid-area: controls; display: flex; flex-direction: row; align-items: center; gap: 12px;
@@ -142,16 +191,21 @@ h1 .title-accent { color: var(--gold); }
 /* ---- HUD ---- */
 .hud {
   display: flex; justify-content: center; gap: 10px; flex-wrap: wrap;
-  font-size: clamp(15px, 1.6vw, 19px); margin-bottom: 10px;
+  font-size: clamp(15px, 1.6vw, 19px);
+  /* R5-13 桌面宽度对齐：HUD 盒 / 耐力行 / controls / 升级区统一 900px 上限居中，
+     不再舞台 1350、HUD·耐力 900、controls 640、升级 920 四种宽度各走各的 */
+  width: min(900px, 100%); margin: 0 auto 10px;
 }
 .hud span {
-  background: rgba(16, 35, 58, .75);
-  border: 1px solid var(--line);
+  background: var(--glass), rgba(16, 35, 58, .62);
+  border: 1px solid var(--glass-line);
   border-radius: 999px;
   padding: 6px 16px;
   font-variant-numeric: tabular-nums;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(8px) saturate(1.3); -webkit-backdrop-filter: blur(8px) saturate(1.3);
 }
-.hud strong { color: var(--gold); font-size: clamp(17px, 1.9vw, 23px); }
+.hud strong { color: var(--gold); font-size: clamp(17px, 1.9vw, 23px); text-shadow: var(--glow-gold); }
 .stamina-row {
   /* R3-8：定位 + z-index 1，低耐力光晕下半截不再被 position:relative 的舞台盖住 */
   position: relative; z-index: 1;
@@ -162,21 +216,33 @@ h1 .title-accent { color: var(--gold); }
   margin: 0 auto 12px; font-size: clamp(14px, 1.4vw, 17px); color: var(--muted);
 }
 .stamina-bar {
-  flex: 1; min-width: 0; height: 16px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 999px;
+  flex: 1; min-width: 0; height: 16px;
+  background: linear-gradient(180deg, rgba(6,14,26,.85), rgba(16,35,58,.72));
+  border: 1px solid var(--glass-line); border-radius: 999px;
   /* overflow 必须 visible：低耐力脉冲是 app.js 写在 #stamina-fill 上的 box-shadow，
      hidden 会把光晕全裁在条内（R2-7）。fill 自带 999px 圆角，裁剪不靠容器。 */
   overflow: visible;
-  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .45);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, .60), inset 0 -1px 0 rgba(255,255,255,.10), 0 4px 12px rgba(2,8,20,.35);
 }
 #stamina-fill {
   height: 100%; width: 100%;
   transform-origin: left center;
-  background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
+  /* 底色渐变 + 一道斜向流光层（background-position 动画扫过，尺寸不变） */
+  background:
+    linear-gradient(105deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%),
+    linear-gradient(180deg, rgba(255,255,255,.35), rgba(255,255,255,0) 55%),
+    linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
+  background-size: 220% 100%, 100% 100%, 100% 100%;
+  background-position: 130% 0, 0 0, 0 0;
+  animation: stamina-sheen 2.6s ease-in-out infinite;
   border-radius: 999px;
   /* 常驻光晕降到 6px（R3-8），满耐力时不再糊到 pct 文字；低耐力脉冲由 app.js 内联覆盖 */
-  box-shadow: 0 0 6px rgba(168, 230, 176, .45);
+  box-shadow: 0 0 6px rgba(168, 230, 176, .45), inset 0 1px 0 rgba(255,255,255,.5);
   transition: width .15s ease;
+}
+@keyframes stamina-sheen {
+  0%, 55% { background-position: 130% 0, 0 0, 0 0; }
+  100%    { background-position: -60% 0, 0 0, 0 0; }
 }
 /* buffs 移出耐力行，叠在舞台左上（视觉11）：绝对定位不挤耐力条、条长不再随 buff 抖。
    app.js 渲染带秒数的文本（如 🧲6s ⚡2s 🔥x3），这里只保证单行不溢出舞台。 */
@@ -184,8 +250,10 @@ h1 .title-accent { color: var(--gold); }
   position: absolute; top: 8px; left: 8px; z-index: 2;
   max-width: calc(100% - 16px);
   padding: 4px 10px; border-radius: 999px;
-  background: rgba(8, 18, 32, .62);
-  border: 1px solid rgba(168, 230, 176, .35);
+  background: var(--glass), rgba(8, 18, 32, .58);
+  border: 1px solid rgba(168, 230, 176, .45);
+  box-shadow: var(--glass-shadow), var(--glow-mint);
+  backdrop-filter: blur(8px) saturate(1.3); -webkit-backdrop-filter: blur(8px) saturate(1.3);
   color: var(--ink); font-size: 14px; font-weight: 700; letter-spacing: 1px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -193,11 +261,71 @@ h1 .title-accent { color: var(--gold); }
 }
 #buffs:empty { display: none; }
 
+/* ---- R5-4 信息带：填竖屏下沉后的死带（最佳/成就进度/小贴士）----
+   默认藏（桌面/横屏/短屏没有死带）；竖屏高屏在下方媒体查询里显示并用
+   上下 auto margin 把剩余空白分摊到带子两侧，不再留一整条纯空。
+   内容由 index.html 内联脚本读 localStorage 填充，app.js 不用管。 */
+.info-band { display: none; }
+.info-band .info-cells {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+}
+.info-band .info-cell {
+  background: var(--glass), rgba(16, 35, 58, .60); border: 1px solid var(--glass-line);
+  border-radius: 14px; padding: 8px 6px; min-width: 0;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(8px) saturate(1.3); -webkit-backdrop-filter: blur(8px) saturate(1.3);
+}
+.info-band .info-k { color: var(--faint); font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.info-band .info-v { color: var(--gold); text-shadow: var(--glow-gold); font-size: 17px; font-weight: 800; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.info-band .info-progress {
+  height: 8px; margin-top: 8px; border-radius: 999px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(6,14,26,.85), rgba(16,35,58,.72));
+  border: 1px solid var(--glass-line);
+  box-shadow: inset 0 2px 5px rgba(0,0,0,.55);
+}
+.info-band .info-progress i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
+}
+.info-band .info-tip { color: var(--muted); font-size: 13px; line-height: 1.45; margin-top: 7px; }
+
+/* ---- R5-10 暂停时 DOM 侧 HUD/耐力/buffs 一起压暗，与 canvas 压暗对齐 ----
+   暂停信号认暂停钮状态（app.js 切 .is-paused 与 aria-label「继续」），
+   也认 shell/body 可能的 is-paused 类；:has 不支持的老 WebView 只是不压暗，无副作用。 */
+.hud, .stamina-row, #buffs { transition: opacity .2s ease, filter .2s ease; }
+.game-shell:has(#pause-btn.is-paused) .hud,
+.game-shell:has(#pause-btn.is-paused) .stamina-row,
+.game-shell:has(#pause-btn.is-paused) #buffs,
+.game-shell:has(#pause-btn[aria-label*="继续"]) .hud,
+.game-shell:has(#pause-btn[aria-label*="继续"]) .stamina-row,
+.game-shell:has(#pause-btn[aria-label*="继续"]) #buffs,
+.game-shell.is-paused .hud, .game-shell.is-paused .stamina-row, .game-shell.is-paused #buffs,
+body.is-paused .hud, body.is-paused .stamina-row, body.is-paused #buffs {
+  opacity: .45; filter: saturate(.55);
+}
+
+/* ---- R5-14 跑动锁滚动：overlay 藏起 = 局中（含暂停），页面不许被误滑带走 ----
+   结算/未开局 overlay 显示即解锁，能正常滚去升级区。:has 不支持时靠
+   body overscroll-behavior + canvas touch-action:none 兜底。 */
+html:has(#overlay[hidden]), html:has(#overlay[hidden]) body,
+body.is-running, body.running {
+  overflow: hidden; overscroll-behavior: none;
+}
+html:has(#overlay[hidden]) .game-shell,
+body.is-running .game-shell, body.running .game-shell { touch-action: none; }
+html:has(#overlay[hidden]) .controls button,
+body.is-running .controls button, body.running .controls button { touch-action: none; }
+
 /* ---- 舞台 ---- */
 .stage-wrap {
   position: relative; border-radius: 20px; overflow: hidden;
-  border: 1px solid rgba(168, 230, 176, .25);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, .45), 0 0 0 4px rgba(16, 35, 58, .6);
+  border: 1px solid rgba(190, 230, 210, .38);
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, .55),
+    0 0 0 4px rgba(16, 35, 58, .55),
+    0 0 34px rgba(90, 169, 230, .20),
+    0 0 64px rgba(168, 230, 176, .12),
+    inset 0 1px 0 rgba(255,255,255,.18);
   /* 画面尽量占满：宽度吃满容器，但高度别顶出屏幕（预留标题/HUD/按钮约 360px（R3-5：实际 chrome 约 351px，1440×900 舞台 1350×540、跳跃键回首屏内）），900:360=2.5 */
   width: min(100%, max(320px, calc((100vh - 360px) * 2.5)));
   width: min(100%, max(320px, calc((100dvh - 360px) * 2.5)));
@@ -222,9 +350,10 @@ h1 .title-accent { color: var(--gold); }
   position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%;
   transform: translateX(-50%); z-index: 60;
   max-width: min(92vw, 560px); margin: 0; padding: 10px 16px;
-  background: rgba(8, 18, 32, .88);
-  border: 1px solid rgba(255, 217, 77, .5); border-radius: 999px;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, .45);
+  background: var(--glass), rgba(8, 18, 32, .80);
+  border: 1px solid rgba(255, 217, 77, .55); border-radius: 999px;
+  box-shadow: var(--glass-shadow), var(--glow-gold);
+  backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35);
   color: var(--gold); font-size: 14px; line-height: 1.45; text-align: center;
   pointer-events: none;
 }
@@ -247,19 +376,23 @@ canvas {
      内容超高时 auto margin 归零、从顶部排，标题可达不用滚回去。 */
   display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   gap: 4px;
-  background: rgba(8, 18, 32, .55);
-  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(90,169,230,.16), transparent 55%),
+    linear-gradient(180deg, rgba(10,24,44,.52), rgba(6,14,28,.66));
+  backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 60px rgba(4,10,22,.35);
   padding: 20px;
 }
 .overlay[hidden] { display: none; }
 .overlay h2 {
   margin: auto 0 8px; font-size: clamp(21px, 5vw, 28px);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, .6);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .65), 0 0 22px rgba(255,217,77,.35);
 }
 .overlay p { margin: 0 0 18px; line-height: 1.85; color: #d7e5f2; font-size: clamp(14px, 3.8vw, 16px); }
 .overlay kbd {
-  background: rgba(238, 244, 251, .14);
-  border: 1px solid rgba(238, 244, 251, .35);
+  background: linear-gradient(180deg, rgba(255,255,255,.22), rgba(238,244,251,.08));
+  border: 1px solid rgba(238, 244, 251, .40);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 5px rgba(0,0,0,.35);
   border-bottom-width: 2px;
   border-radius: 6px; padding: 1px 7px;
   font-family: inherit; font-size: .92em;
@@ -281,33 +414,36 @@ canvas {
 button {
   padding: 13px 26px; font-size: 17px; font-weight: 700;
   border: none; border-radius: 14px; cursor: pointer;
-  background: linear-gradient(180deg, #c2f2c9, var(--mint));
+  background: linear-gradient(180deg, #dcffe2 0%, #b9f0c2 38%, var(--mint) 72%, #8fd89c 100%);
   color: #12331a;
-  box-shadow: 0 4px 0 #5da868, 0 10px 20px rgba(0, 0, 0, .35);
-  transition: transform .08s ease, box-shadow .08s ease, filter .15s ease;
+  box-shadow: 0 4px 0 #5da868, 0 10px 22px rgba(0, 0, 0, .38), 0 6px 18px rgba(168,230,176,.28), inset 0 1px 0 rgba(255,255,255,.75);
+  transition: transform .10s ease, box-shadow .10s ease, filter .15s ease, border-color .15s ease;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   user-select: none; -webkit-user-select: none;
 }
-button:hover { filter: brightness(1.05); }
-button:active { transform: translateY(3px) scale(.98); box-shadow: 0 1px 0 #5da868, 0 4px 10px rgba(0, 0, 0, .35); }
+button:hover { filter: brightness(1.06) saturate(1.05); }
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) { transform: translateY(-1px); }
+}
+button:active { transform: translateY(3px) scale(.98); box-shadow: 0 1px 0 #5da868, 0 4px 10px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255,255,255,.5); }
 button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 #start-btn { font-size: 19px; padding: 15px 38px; }
 /* 加载态（R2-14）：HTML 初始 disabled+「加载中…」，app.js 初始化末尾启用并改回「开始跑！」 */
 #start-btn:disabled { opacity: .65; cursor: wait; filter: grayscale(.3); }
 #share-btn {
-  background: linear-gradient(180deg, #ffe9a3, #ffd97a);
+  background: linear-gradient(180deg, #fff3c4 0%, #ffe9a3 40%, #ffd97a 75%, #f5c65c 100%);
   color: #4a3400;
-  box-shadow: 0 4px 0 #c79a2e, 0 10px 20px rgba(0, 0, 0, .35);
+  box-shadow: 0 4px 0 #c79a2e, 0 10px 22px rgba(0, 0, 0, .38), 0 6px 18px rgba(255,217,77,.30), inset 0 1px 0 rgba(255,255,255,.8);
 }
 #share-btn:active { box-shadow: 0 1px 0 #c79a2e, 0 4px 10px rgba(0, 0, 0, .35); }
 /* 无尽按钮（R3-1）：完赛后的主选择，排第一、暖橙渐变与薄荷开始钮/金色分享钮拉开层级；
    三钮 min-height 等高，不再参差。hidden 时彻底不占位（app.js 完赛时取消 hidden） */
 .overlay-actions button { min-height: 56px; }
 .endless-btn {
-  background: linear-gradient(180deg, #ffb35a, #ff7a59);
+  background: linear-gradient(180deg, #ffd08a 0%, #ffb35a 40%, #ff8a5a 75%, #ff7a59 100%);
   color: #3d1503; font-size: 19px; padding: 15px 30px; white-space: nowrap;
-  box-shadow: 0 4px 0 #c2512e, 0 12px 24px rgba(255, 122, 89, .35);
+  box-shadow: 0 4px 0 #c2512e, 0 12px 26px rgba(255, 122, 89, .42), inset 0 1px 0 rgba(255,255,255,.7);
 }
 .endless-btn:active { box-shadow: 0 1px 0 #c2512e, 0 4px 10px rgba(0, 0, 0, .35); }
 .endless-btn[hidden] { display: none; }
@@ -315,8 +451,9 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 /* ---- 触控区：主行只有躲避+跳跃，工具钮独立小行（视觉7）；桌面封顶 760px（视觉12） ---- */
 .controls {
   display: flex; flex-direction: column;
-  width: min(760px, 100%, max(320px, calc((100vh - 360px) * 2.5)));
-  width: min(760px, 100%, max(320px, calc((100dvh - 360px) * 2.5)));
+  /* R5-13：外盒与 HUD/耐力同宽 900，触控行自身另有上限居中（见 .touch-btns） */
+  width: min(900px, 100%, max(320px, calc((100vh - 360px) * 2.5)));
+  width: min(900px, 100%, max(320px, calc((100dvh - 360px) * 2.5)));
   margin: 10px auto 0;
 }
 .controls .tool-btns { order: -1; } /* 桌面：工具小行在触控行上方（DOM 里 touch 在前，保 Tab 序） */
@@ -332,9 +469,10 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   width: 44px; height: 44px; flex: 0 0 44px;
   padding: 0; font-size: 0; line-height: 1;
   border-radius: 12px;
-  background: rgba(16, 35, 58, .8);
-  color: var(--ink); border: 2px solid var(--line);
-  box-shadow: 0 3px 0 #12263f, 0 6px 12px rgba(0, 0, 0, .3);
+  background: var(--glass), rgba(16, 35, 58, .72);
+  color: var(--ink); border: 2px solid var(--glass-line);
+  box-shadow: 0 3px 0 #12263f, 0 6px 14px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255,255,255,.18);
+  backdrop-filter: blur(8px) saturate(1.3); -webkit-backdrop-filter: blur(8px) saturate(1.3);
 }
 .tool-btns button:active { box-shadow: 0 1px 0 #12263f, 0 3px 8px rgba(0, 0, 0, .3); }
 .tool-btns button::before { display: block; font-size: 19px; line-height: 40px; }
@@ -344,81 +482,102 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 #sound-btn[aria-label*="音效关"]::before { content: "🔇"; }
 #full-btn::before { content: "⛶"; }
 .game-shell:fullscreen #full-btn::before, .game-shell:-webkit-full-screen #full-btn::before { content: "🗗"; }
-.touch-btns { display: flex; gap: 10px; margin: 0; width: 100%; }
+.touch-btns { display: flex; gap: 10px; margin: 0 auto; width: 100%; max-width: 760px; }
 .touch-btns button {
   flex: 1; height: 64px; padding: 0 6px; font-size: 18px; white-space: nowrap;
-  background: linear-gradient(180deg, #24466b, var(--panel-2));
-  color: var(--ink); border: 2px solid var(--line);
-  box-shadow: 0 4px 0 #12263f, 0 8px 16px rgba(0, 0, 0, .3);
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 45%), linear-gradient(180deg, #2a5079, var(--panel-2) 70%, #162c47);
+  color: var(--ink); border: 2px solid var(--glass-line);
+  box-shadow: 0 4px 0 #12263f, 0 8px 18px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255,255,255,.22);
+  text-shadow: 0 1px 6px rgba(0,0,0,.45);
 }
 .touch-btns button:active { box-shadow: 0 1px 0 #12263f, 0 3px 8px rgba(0, 0, 0, .3); }
 #jump-btn {
   flex: 1.6; font-size: 20px;
-  background: linear-gradient(180deg, #c2f2c9, var(--mint));
+  background: linear-gradient(180deg, #dcffe2 0%, #b9f0c2 38%, var(--mint) 72%, #8fd89c 100%);
   color: #12331a; border-color: #7cc98a;
-  box-shadow: 0 4px 0 #5da868, 0 8px 16px rgba(0, 0, 0, .3);
+  box-shadow: 0 4px 0 #5da868, 0 8px 18px rgba(0, 0, 0, .32), 0 6px 20px rgba(168,230,176,.30), inset 0 1px 0 rgba(255,255,255,.75);
+  text-shadow: none;
 }
 
 /* ---- 升级 ---- */
-.upgrades { margin: 28px auto 0; max-width: 920px; }
-.achievements-wrap, footer { max-width: 920px; margin-left: auto; margin-right: auto; }
+.upgrades { margin: 28px auto 0; max-width: 900px; }
+.achievements-wrap, footer { max-width: 900px; margin-left: auto; margin-right: auto; }
 .upgrades h2 { font-size: 18px; margin: 0 0 12px; }
 .points { color: #9db6cf; font-size: 14px; font-weight: 400; }
-.points strong { color: var(--gold); font-variant-numeric: tabular-nums; }
+.points strong { color: var(--gold); text-shadow: var(--glow-gold); font-variant-numeric: tabular-nums; }
 .upgrade-grid { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .upgrade {
-  background: linear-gradient(180deg, #16304f, var(--panel));
-  color: var(--ink); border: 2px solid var(--line);
+  background: var(--glass), linear-gradient(180deg, #1a3656, var(--panel));
+  color: var(--ink); border: 2px solid var(--glass-line);
   font-size: 15px; line-height: 1.65; padding: 12px 18px;
-  box-shadow: 0 4px 0 #0a1626, 0 8px 16px rgba(0, 0, 0, .3);
+  box-shadow: 0 4px 0 #0a1626, 0 8px 18px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255,255,255,.16);
+  backdrop-filter: blur(8px) saturate(1.25); -webkit-backdrop-filter: blur(8px) saturate(1.25);
   min-width: 150px;
 }
+/* 可负担（未 disabled）高亮：金边 + 呼吸光晕，一眼看出买得起；尺寸不变 */
+.upgrade:not(:disabled) {
+  border-color: rgba(255, 217, 77, .85);
+  background: linear-gradient(180deg, rgba(255,217,77,.14), rgba(255,217,77,.03) 55%), var(--glass), linear-gradient(180deg, #1d3a5c, var(--panel));
+  animation: upgrade-affordable 1.8s ease-in-out infinite alternate;
+}
+@keyframes upgrade-affordable {
+  from { box-shadow: 0 4px 0 #0a1626, 0 8px 18px rgba(0,0,0,.34), 0 0 6px rgba(255,217,77,.25), inset 0 1px 0 rgba(255,255,255,.20); }
+  to   { box-shadow: 0 4px 0 #0a1626, 0 8px 18px rgba(0,0,0,.34), 0 0 20px rgba(255,217,77,.55), inset 0 1px 0 rgba(255,255,255,.20); }
+}
 .upgrade:hover:not(:disabled) { border-color: var(--gold); }
-.upgrade:active:not(:disabled) { box-shadow: 0 1px 0 #0a1626, 0 3px 8px rgba(0, 0, 0, .3); }
-.upgrade:disabled { opacity: .68; cursor: default; }
-.medals { color: var(--gold); min-height: 22px; margin: 14px 0 0; font-weight: 600; }
+.upgrade:active:not(:disabled) { box-shadow: 0 1px 0 #0a1626, 0 3px 8px rgba(0, 0, 0, .3); animation: none; }
+.upgrade:disabled { opacity: .62; cursor: default; filter: saturate(.55); }
+.medals { color: var(--gold); text-shadow: var(--glow-gold); min-height: 22px; margin: 14px 0 0; font-weight: 600; }
 footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
 
-/* ---- 成就墙（R4-12 hack 根治的 CSS 侧）----
-   achievements.js 渲染真实 DOM（图标/名称/desc/奖励·日期各一个元素，不再靠
-   title+::after 拼句、也不再 nth-child 藏元素），布局全归这里：
-   桌面 auto-fill 多列竖卡；手机双列横卡（图标左、文字右），22 张约 11 行×86px，
-   比旧 3 列×163px 的一面墙短约四分之一。类名约定：.ach-head/.ach-grid/.ach-card
-   及卡内 .ach-icon/.ach-name/.ach-desc/.ach-meta（无类名的子 div 按序兜底同款）。 */
+/* ---- 成就墙（R5-6：样式所有权全归 CSS）----
+   achievements.js 只写 class（.ach-head/.ach-grid/.ach-card + 卡内
+   .ach-icon/.ach-name/.ach-desc/.ach-meta，meta 可拆 .ach-reward/.ach-date），
+   不再写 inline style；这里也不再用 !important / nth-child 兜底抢方向盘。
+   全档统一横卡（图标左、文字右）+ auto-fill minmax(160px,1fr)：
+   390px 双列、640 与 641 同为三列同高，不再有 1px 宽度差墙高差 130px 的悬崖。
+   行高实账（390 双列、文字列约 119px）：解锁卡 desc/meta 各折两行，
+   padding 18+边框 4+name 约 18+desc 约 35+meta 约 31+行距 ≈ 97px；
+   锁定卡 meta 一行约 82px。22 张手机约 11 行，整墙约 1000px 上下。 */
 #achievements .ach-head { font-weight: 700; margin: 0 0 10px; text-align: center; }
 .ach-grid {
-  display: grid !important; /* 压过 JS 可能残留的 inline flex */
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: 10px; justify-content: stretch;
 }
 .ach-card {
-  width: auto !important; min-width: 0; /* 压过 inline width:112px，列宽归 grid */
-  padding: 12px 10px; border-radius: 14px; text-align: center;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  overflow-wrap: anywhere;
+  min-width: 0; padding: 9px 10px; border-radius: 14px;
+  display: grid; grid-template-columns: 34px minmax(0, 1fr);
+  column-gap: 8px; row-gap: 1px; align-items: center;
+  text-align: left; overflow-wrap: anywhere;
 }
-.ach-unlocked { background: #fdf6e3; color: #3a3325; border: 2px solid #f2b93c; }
-.ach-locked { background: #10233a; color: #a9c2da; border: 2px solid #33506f; opacity: .85; }
-.ach-card .ach-icon, .ach-card > div:nth-child(1) { font-size: 26px; line-height: 1.3; }
-.ach-card .ach-name, .ach-card > div:nth-child(2) { font-size: 13px; font-weight: 700; line-height: 1.35; }
-.ach-card .ach-desc, .ach-card > div:nth-child(3) { font-size: 12px; line-height: 1.45; }
-.ach-card .ach-meta, .ach-card .ach-reward, .ach-card .ach-date, .ach-card > div:nth-child(4) {
+.ach-unlocked {
+  background: linear-gradient(160deg, #fffaf0, #fdf0c8 55%, #f7df9e);
+  color: #3a3325; border: 2px solid #f2b93c;
+  box-shadow: 0 6px 16px rgba(0,0,0,.32), 0 0 14px rgba(242,185,60,.28), inset 0 1px 0 rgba(255,255,255,.85);
+}
+.ach-locked {
+  background: var(--glass), rgba(16, 35, 58, .66);
+  color: #a9c2da; border: 2px solid var(--glass-line); opacity: .88;
+  box-shadow: var(--glass-shadow);
+}
+.ach-card .ach-icon {
+  grid-row: 1 / -1; font-size: 23px; line-height: 1.3; text-align: center;
+  filter: drop-shadow(0 2px 5px rgba(0,0,0,.35));
+}
+.ach-locked .ach-icon { filter: grayscale(.7) opacity(.75); }
+/* 图标以外的子元素（name/desc/meta 或拆开的 reward/date）全进文字列 */
+.ach-card > :not(.ach-icon) { grid-column: 2; min-width: 0; }
+.ach-card .ach-name { font-size: 13px; font-weight: 700; line-height: 1.35; align-self: end; }
+.ach-card .ach-desc { font-size: 12px; line-height: 1.45; }
+.ach-card .ach-meta, .ach-card .ach-reward, .ach-card .ach-date {
   font-size: 11px; line-height: 1.4; opacity: .78; font-variant-numeric: tabular-nums;
+  align-self: start;
 }
+/* meta 拆成奖励/日期两个元素时各占一行，不再挤在一行里折得参差 */
+.ach-card .ach-meta .ach-reward, .ach-card .ach-meta .ach-date { display: block; }
 @media (max-width: 640px) {
-  /* 手机双列紧凑横卡：图标占左列跨行，名称/desc/meta 左对齐叠右列 */
-  .ach-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .ach-card {
-    display: grid; grid-template-columns: 34px minmax(0, 1fr);
-    column-gap: 8px; row-gap: 1px; align-items: center;
-    text-align: left !important; padding: 9px 10px !important; /* 压 inline 居中/内边距（伙伴去 inline 后无害） */
-  }
-  .ach-card .ach-icon, .ach-card > div:nth-child(1) {
-    grid-row: 1 / span 3; font-size: 23px; text-align: center;
-  }
-  .ach-card .ach-name, .ach-card > div:nth-child(2) { align-self: end; }
-  .ach-card .ach-meta, .ach-card .ach-reward, .ach-card .ach-date,
-  .ach-card > div:nth-child(4) { align-self: start; }
+  .ach-grid { gap: 8px; }
 }
 
 /* ---- 移动端 ---- */
@@ -446,14 +605,22 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .overlay h2 { font-size: 17px; line-height: 1.2; margin-bottom: 0; }
   .overlay p { font-size: 12.5px; line-height: 1.38; margin: 0 0 4px; max-width: 100%; }
   .items-line { display: none; }
-  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  /* R5-2：flex 1.25/0.85/1.25，内宽 350 时分享钮约 131px，
+     「复制成绩，去群里晒」9 字×13px=117+padding 8 装得下不再吃字；
+     无尽 16px/48px 高把主选择层级拿回来（再跑一次 15px/44px）；
+     按钮行 sticky 钉底，多成就正文涨到 9 行/系统大字体时也不丢按钮。 */
+  .overlay-actions {
+    gap: 6px; flex-wrap: nowrap;
+    position: sticky; bottom: 0; z-index: 1;
+    padding: 4px 0 2px; background: rgba(8, 18, 32, .72); border-radius: 12px;
+  }
   .overlay-actions button {
     min-height: 44px; min-width: 0; padding: 8px 4px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 14px; }
-  #start-btn { flex: .9 1 0; max-width: none; font-size: 15px; }
-  #share-btn { flex: 1.15 1 0; font-size: 13px; }
+  .endless-btn { order: -1; flex: 1.25 1 0; font-size: 16px; min-height: 48px; }
+  #start-btn { flex: .85 1 0; max-width: none; font-size: 15px; }
+  #share-btn { flex: 1.25 1 0; font-size: 13px; }
   .controls { margin-top: 8px; }
   .touch-btns { gap: 8px; }
   .touch-btns button { font-size: 17px; }
@@ -485,7 +652,10 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
      工具钮与跳跃键上下分行，误触面也比同行分隔线更小。 */
   .controls { display: flex; flex-direction: column; width: 100%; margin-top: 8px; }
   .touch-btns { order: 1; width: 100%; }
-  .tool-btns { order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0; }
+  /* R5-5：工具行左对齐（躲避键下方）+ 间距拉到 16px，拇指砸跳跃键向下
+     overshoot 不再落在音效/全屏上；全屏钮排最左，误触代价最大的离跳跃键最远。 */
+  .tool-btns { order: 2; align-self: flex-start; margin: 16px 0 0; border: none; padding: 0; }
+  .tool-btns #full-btn { order: -1; }
 }
 
 /* R4-10 竖屏高度利用：整组下沉拇指区。窗口模式 game-shell 撑满首屏
@@ -494,7 +664,9 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
    高屏（≥700px）把彩灯+sub 请回来填顶部空白；601–699px 只下沉不加 chrome。 */
 @media (orientation: portrait) and (max-width: 600px) and (min-height: 601px) {
   .game-shell { display: flex; flex-direction: column; min-height: calc(100dvh - 76px); }
-  .game-shell .hud { margin-top: auto; }
+  /* R5-4：死带放信息带，上下 auto margin 把剩余空白分摊到带子两侧
+     （390×844：死带 207 − 带高约 92，上下各剩约 57，不再一整条纯空） */
+  .info-band { display: block; margin-top: auto; margin-bottom: auto; width: 100%; }
 }
 @media (orientation: portrait) and (max-width: 600px) and (min-height: 700px) {
   .garland { display: flex; }
@@ -511,10 +683,11 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .rotate-hint { margin-top: 4px; font-size: 12px; }
   .controls { margin-top: 4px; }
   .touch-btns button { height: 52px; }
-  .tool-btns { margin-top: 4px; }
+  .tool-btns { margin-top: 10px; } /* R5-5 短屏也留 10px，靠左对齐防 overshoot */
   .tool-btns button { width: 38px; height: 38px; flex-basis: 38px; }
   .tool-btns button::before { line-height: 34px; }
   .overlay-actions { position: sticky; bottom: 0; padding: 4px 0 2px; background: rgba(8, 18, 32, .72); border-radius: 12px; }
+  .game-shell:fullscreen .info-band, .game-shell:-webkit-full-screen .info-band { display: none; }
 }
 /* R4-14 断点过渡带 601–720px 竖屏（折叠屏/平板分屏）：chrome 沿用竖屏布局
    （overlay 压缩、工具钮独立行、提示静态行），不随 600/601 一刀切跳变；
@@ -525,11 +698,15 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .overlay h2 { font-size: 18px; line-height: 1.2; margin-bottom: 0; }
   .overlay p { font-size: 13px; line-height: 1.4; margin: 0 0 4px; }
   .items-line { display: none; }
-  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  .overlay-actions {
+    gap: 6px; flex-wrap: nowrap;
+    position: sticky; bottom: 0; z-index: 1; /* R5-2 同竖屏钉底 */
+    padding: 4px 0 2px; background: rgba(8, 18, 32, .72); border-radius: 12px;
+  }
   .overlay-actions button { min-height: 44px; min-width: 0; padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 15px; }
-  #start-btn { flex: .9 1 0; font-size: 16px; }
-  #share-btn { flex: 1.15 1 0; font-size: 14px; }
+  .endless-btn { order: -1; flex: 1.25 1 0; font-size: 16px; min-height: 48px; }
+  #start-btn { flex: .85 1 0; font-size: 16px; }
+  #share-btn { flex: 1.25 1 0; font-size: 14px; }
   .rotate-hint {
     display: block; position: static; transform: none; max-width: none;
     padding: 0; background: none; border: none; border-radius: 0; box-shadow: none;
@@ -539,7 +716,9 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .rotate-hint[hidden] { display: block; visibility: hidden; }
   .controls { flex-direction: column; width: min(640px, 100%); margin-top: 8px; }
   .touch-btns { order: 1; width: 100%; }
-  .tool-btns { order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0; }
+  /* R5-5 同竖屏：左对齐 + 16px 间距 + 全屏钮最左 */
+  .tool-btns { order: 2; align-self: flex-start; margin: 16px 0 0; border: none; padding: 0; }
+  .tool-btns #full-btn { order: -1; }
 }
 
 /* ---- 手机横屏（矮屏）：藏标题区，HUD/耐力并一行，舞台尽量吃满高度（视觉15） ----
@@ -556,7 +735,8 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .garland, h1, .sub, .rotate-hint { display: none; }
   .game-shell {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    /* R5-13：0.75fr/1.45fr，HUD 两 pill 利用率过七成，耐力条拿走余量 */
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.45fr);
     grid-template-areas:
       "hud stamina"
       "stage stage"
@@ -570,13 +750,13 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   }
   .hud {
     grid-area: hud; justify-content: flex-start; flex-wrap: nowrap;
-    margin: 0; font-size: 12px; align-self: center; min-width: 0; gap: 6px;
+    margin: 0; font-size: 13px; align-self: center; min-width: 0; gap: 6px;
   }
-  /* R4-11：横屏藏「最佳」pill（局中看最佳没用，records 页有），
-     距离 10000m+金币 999 两 pill 约 175px，HUD 列 ~298px 不再溢出压耐力列 */
-  .hud span:last-child { display: none; }
+  /* R4-11/R5-13：横屏藏「最佳」pill（局中看最佳没用，records 页有），
+     靠 .hud-best-pill 类名藏，不再靠 last-child（DOM 加 span 就藏错） */
+  .hud .hud-best-pill { display: none; }
   .hud span { padding: 2px 8px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .hud strong { font-size: 13px; }
+  .hud strong { font-size: 14px; }
   .stamina-row { grid-area: stamina; width: 100%; max-width: none; margin: 0; font-size: 12px; align-self: center; }
   .stage-wrap { grid-area: stage; width: 100%; }
   .controls {
@@ -591,11 +771,15 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .overlay { padding: 6px 12px; gap: 2px; overflow-y: auto; }
   .overlay h2 { font-size: 18px; line-height: 1.2; margin-bottom: 0; }
   .overlay p { font-size: 12.5px; line-height: 1.4; margin-bottom: 4px; }
-  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  .overlay-actions {
+    gap: 6px; flex-wrap: nowrap;
+    position: sticky; bottom: 0; z-index: 1; /* R5-2 同竖屏钉底 */
+    padding: 4px 0 2px; background: rgba(8, 18, 32, .72); border-radius: 12px;
+  }
   .overlay-actions button { min-height: 44px; min-width: 0; padding: 8px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .endless-btn { order: -1; flex: 1.3 1 0; font-size: 15px; }
-  #start-btn { flex: .9 1 0; font-size: 16px; }
-  #share-btn { flex: 1.15 1 0; font-size: 14px; }
+  .endless-btn { order: -1; flex: 1.25 1 0; font-size: 16px; min-height: 48px; }
+  #start-btn { flex: .85 1 0; font-size: 16px; }
+  #share-btn { flex: 1.25 1 0; font-size: 14px; }
   .upgrades { margin-top: 18px; }
 }
 
@@ -605,8 +789,9 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 @media (orientation: portrait) {
   .game-shell:fullscreen, .game-shell:-webkit-full-screen {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto;
-    grid-template-areas: "hud" "stamina" "stage" "controls";
+    /* R5-4：首行 1fr 吃掉顶部空白，信息带在里面垂直居中，不再整片纯空 */
+    grid-template-rows: 1fr auto auto auto auto;
+    grid-template-areas: "info" "hud" "stamina" "stage" "controls";
     align-content: end; row-gap: 10px;
     padding:
       calc(12px + env(safe-area-inset-top))
@@ -621,9 +806,15 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
     display: flex; flex-direction: column; align-items: stretch; gap: 0; width: 100%;
   }
   .game-shell:fullscreen .touch-btns, .game-shell:-webkit-full-screen .touch-btns { order: 1; flex: none; width: 100%; }
-  .game-shell:fullscreen .tool-btns, .game-shell:-webkit-full-screen .tool-btns {
-    order: 2; align-self: flex-end; margin: 8px 0 0; border: none; padding: 0;
+  .game-shell:fullscreen .info-band, .game-shell:-webkit-full-screen .info-band {
+    display: block; grid-area: info; align-self: center;
+    width: min(560px, 100%); margin: 0 auto;
   }
+  /* R5-5 全屏同窗口：工具行左对齐 + 16px 间距 + 全屏钮最左 */
+  .game-shell:fullscreen .tool-btns, .game-shell:-webkit-full-screen .tool-btns {
+    order: 2; align-self: flex-start; margin: 16px 0 0; border: none; padding: 0;
+  }
+  .game-shell:fullscreen .tool-btns #full-btn, .game-shell:-webkit-full-screen .tool-btns #full-btn { order: -1; }
   .game-shell:fullscreen .touch-btns button, .game-shell:-webkit-full-screen .touch-btns button { height: 64px; }
   /* rotate-hint 的 toast 定位在全屏基础规则里（R3-4），这里只保证默认藏着 */
   .game-shell:fullscreen .rotate-hint, .game-shell:-webkit-full-screen .rotate-hint { display: none; }
@@ -631,16 +822,20 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 
 /* ---- 桌面（精确指针）：触控行封顶，跳跃键不再 462px 巨条（R2-13） ---- */
 @media (pointer: fine) and (min-width: 761px) {
-  .controls { width: min(640px, 100%); }
+  /* R5-13：controls 外盒与 HUD/耐力/升级同宽 900，触控行收 640 居中，
+     跳跃键不再巨条、工具行右缘与耐力条右缘对齐 */
+  .controls { width: min(900px, 100%); }
+  .touch-btns { max-width: 640px; }
   #jump-btn { max-width: 400px; }
-  .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls { width: min(640px, 100%); }
+  .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls { width: min(900px, 100%); }
 }
 
 /* ---- 减少动效 ---- */
 @media (prefers-reduced-motion: reduce) {
-  .garland i { animation: none; }
-  button { transition: none; }
+  .garland i, #stamina-fill, .upgrade:not(:disabled) { animation: none; }
+  button, .hud, .stamina-row, #buffs, .ach-card { transition: none; }
   #stamina-fill { transition: none; }
+  button:hover:not(:disabled) { transform: none; }
 }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

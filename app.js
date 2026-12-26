@@ -17,6 +17,14 @@ function isPortraitNarrow() {
 function toggleClass(el, name, on) {
   try { if (el && el.classList && el.classList.toggle) el.classList.toggle(name, !!on); } catch (e) {}
 }
+// 跑动锁滚动（R5-14）：running（含暂停）时给 html/body/#game-shell 加
+// class "is-running"，CSS 伙伴据此 overscroll-behavior:none + overflow
+// hidden + touch-action:none；结算/完赛待选时移除解锁，升级区可正常滚。
+function setRunningLock(on) {
+  try { toggleClass(document.documentElement, "is-running", on); } catch (e) {}
+  try { toggleClass(document.body, "is-running", on); } catch (e) {}
+  toggleClass($("game-shell"), "is-running", on);
+}
 let lastViewportInvulnAt = -1e9; // 切换无敌冷却（防横跳断点链式刷无敌，Q6）
 function applyViewportWidth() {
   const newW = isPortraitNarrow() ? 560 : 900;
@@ -37,12 +45,35 @@ function applyViewportWidth() {
   try { canvas.dataset = canvas.dataset || {}; canvas.dataset.logicalWidth = String(W); } catch (e) {}
   if (changed && viewportReady) {
     if (player) player.x = narrow ? 100 : 130; // 竖屏玩家左移，前方视野 430→460px 补预警
-    // 实体按比例重排（Q6/R4-4）：以玩家为锚、距玩家距离按新旧逻辑宽比例映射，
-    // 障碍/道具/金币不瞬移进画面、不消失到画外，到达节奏同比缩放。
-    const ratio = newW / oldW, anchor = player ? player.x : oldPlayerX;
-    const remap = (list) => { if (list) list.forEach((e) => { e.x = anchor + (e.x - oldPlayerX) * ratio; }); };
-    remap(obstacles); remap(items); remap(coinList); remap(floaters);
-    if (lastSpawnTravel) lastSpawnTravel *= ratio;
+    // 实体重排保到达时间（R5 code R5）：旧版按逻辑宽比例缩放距离，但速度
+    // 720→640 不是 ×560/900，横→竖预警被砍 30%。改按迎面速度比缩放距玩家
+    // 距离：d_new = d_old × v_new/v_old，到达时刻不变（雪球 roll 一并算）。
+    const mult = (typeof burstT !== "undefined" && burstT > 0) ? 1.55
+      : (typeof skateT !== "undefined" && skateT > 0) ? 1.35 : 1;
+    const baseSpd = (typeof speed !== "undefined" && speed) ? speed : 330;
+    const effFor = (w) => (w === 560 ? Math.min(baseSpd, 640) : baseSpd) * mult;
+    const vOld = effFor(oldW), vNew = effFor(newW), anchor = player ? player.x : oldPlayerX;
+    const remap = (list, withRoll) => {
+      if (list) list.forEach((e) => {
+        const roll = withRoll ? (e.roll || 0) : 0;
+        e.x = anchor + (e.x - oldPlayerX) * ((vNew + roll) / (vOld + roll));
+      });
+    };
+    remap(obstacles, true); remap(items, false); remap(coinList, false);
+    if (floaters) floaters.forEach((e) => { e.x = anchor + (e.x - oldPlayerX) * (newW / oldW); }); // 飘字纯视觉，比例即可
+    if (lastSpawnTravel) lastSpawnTravel *= vNew / vOld;
+    // 生成计时补偿（R5）：下一个实体的旅行时间随新宽/新速变化，
+    // spawnT/itemT/coinT 按旅行时间差平移，保到达节奏、不被新生成实体超车。
+    const travelFor = (w, warn, roll) => {
+      const px = w === 560 ? 100 : 130, v = effFor(w) + (roll || 0);
+      return (Math.max(w + 50, px + v * warn) - px) / v; // 外推 spawnX 的旅行时间
+    };
+    if (typeof spawnT !== "undefined") {
+      const roll = (typeof nextKind !== "undefined" && nextKind === "snow") ? (nextRoll || 0) : 0;
+      spawnT = Math.max(0, spawnT + travelFor(oldW, 0.95, roll) - travelFor(newW, 0.95, roll));
+    }
+    if (typeof itemT !== "undefined") itemT = Math.max(0, itemT + travelFor(oldW, 1.1, 0) - travelFor(newW, 1.1, 0));
+    if (typeof coinT !== "undefined") coinT = Math.max(0, coinT + travelFor(oldW, 1.1, 0) - travelFor(newW, 1.1, 0));
     // 暂停中切换也给无敌（恢复瞬间障碍可能正压新 x）；2s 冷却防横跳链式刷无敌。
     // invulnT 只在 update 里衰减，暂停时给的无敌会留到恢复后生效。
     const nowMs = performance.now();
@@ -109,6 +140,44 @@ function beep(freq, dur, type, vol) {
     o.start(); o.stop(audioCtx.currentTime + dur);
   } catch (e) { audioCtx = null; } // 出错丢弃缓存，下次 beep 重新取 ctx
 }
+// ---- 画面重构模块守卫（scenery/sprites/effects + music 新音效）----
+// 全部 typeof 守卫 + try：模块缺失/版本混搭/内部抛错只少特效，不许拖死游戏；
+// 绘制类在 drawInner 里各自回退旧绘制，这里只管事件粒子与一次性音效。
+let fxAnimUntil = 0; // 里程碑烟花续播截止（performance.now ms）：完赛后 loop 已停，靠它多跑几帧
+function fxBurst(x, y, color, n) {
+  try {
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.burst === "function")
+      ArisuEffects.burst(x, y, color, n);
+  } catch (e) {}
+}
+function fxTrail(x, y, color) {
+  try {
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.trail === "function")
+      ArisuEffects.trail(x, y, color);
+  } catch (e) {}
+}
+function fxReset() {
+  fxAnimUntil = 0;
+  try {
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.reset === "function")
+      ArisuEffects.reset();
+  } catch (e) {}
+}
+// 返回 true=已排程（调用方跳过旧 beep 防双响）；false=静音/节流/模块缺失（回退 beep）
+function musicFanfare(kind) {
+  try {
+    if (typeof ArisuMusic !== "undefined" && ArisuMusic && typeof ArisuMusic.fanfare === "function")
+      return !!ArisuMusic.fanfare(kind);
+  } catch (e) {}
+  return false;
+}
+function musicArpeggio(step) {
+  try {
+    if (typeof ArisuMusic !== "undefined" && ArisuMusic && typeof ArisuMusic.arpeggio === "function")
+      return !!ArisuMusic.arpeggio(step);
+  } catch (e) {}
+  return false;
+}
 let dist, coins, stamina, speed, player, obstacles, items, coinList, spawnT, itemT, coinT;
 let shield, magnetT, burstT, skateT, hatT, combo, comboT, bestCombo, hits, milestonesHit, shake, flashText, flashT, flashKind;
 let invulnT, hitFlashT, floaters, duckHeld, nextKind, nextRoll, lastKind, lastRoll, lastSpawnTravel, seenBird, seenSnow;
@@ -118,7 +187,11 @@ let jumpBufferT, flashQueue, flashPrio, showTutorial, curSpeedNow, lastCoinFloat
 // 无尽段死亡时只结增量；finalized 防整局重复落账。
 let finishSnapshot, finishSettlement, finalized;
 let duckCostTaught = false; // 蹲伏 ×1.4 代价教学：每页会话首次蹲下 flash 告知一次
-const DRINK_STAMINA = 15, DRINK_PITY = 4, HIT_DAMAGE = 19; // R9 校准：保底 4 次判定必出低空饮料后，饮料 18→15、撞击 18→19（完美 ≥93% 且 0.10 在 10–15%，见 balance-sim）
+const DRINK_STAMINA = 15, DRINK_PITY = 5, HIT_DAMAGE = 19; // V1 校准：保底 4→5（U5 喝到才清零后供给过冲，完美 99.9%/0.10 16.7% 双超带；保底 5+V6 满耐力待命实测完美 94.2%/0.10 12.0% 双进带，见 balance-sim，改这里必须同步 sim）
+// V4 速度线堵掉分：金币串/道具判定按时间刷，跑得快判定次数少、收入少，
+// 完赛率触顶后买速度曾平均掉 ~7 分。完赛用时奖励分补回：112s 起每快 1s
+// +1 分、封顶 +30（无升级完赛中位 ~101s 得 ~10 分，速度满级 ~93s 得 ~19 分）。
+const finishTimeBonus = (sec) => Math.max(0, Math.min(30, Math.floor(112 - sec)));
 // duckHeld 按输入源分开计数：松开任一源不取消其他源的下蹲（键盘/按钮/下滑互不 clobber）
 const duckSources = { keyboard: false, button: false, swipe: false };
 // duck 释放定时器同样分源：click-duck 的 button 释放与 swipe 释放互不 clearTimeout（M4）
@@ -143,6 +216,7 @@ function baseSpeed() { return 330 + save.up.speed * 18; }
 function itemChance() { return Math.min(0.24, 0.14 + save.up.luck * 0.02); }
 
 function reset() {
+  fxReset(); // 新局清粒子/速度线（雪花保留不跳变）；模块缺失时无-op
   clearDuckTimers();
   dist = 0; coins = 0; stamina = maxStamina(); speed = baseSpeed(); curSpeedNow = speed;
   player = { x: W === 560 ? 100 : 130, y: GROUND, vy: 0, jumps: 0, ducking: false, runPhase: 0 };
@@ -242,10 +316,13 @@ canvas.addEventListener("pointerdown", (e) => {
 canvas.addEventListener("pointermove", (e) => {
   if (!activePointer || e.pointerId !== activePointer.id || activePointer.swiped) return;
   const dx = e.clientX - activePointer.x, dy = e.clientY - activePointer.y;
-  // 移动阈值 + 方向判定：下滑 >12px 且纵向占主导（dy > 1.5|dx|）= 躲避手势。
-  // 阈值 24→12（R4-13）：更早判定、更早取消 pointerdown 误触跳的上升，
-  // 下滑躲鸟先升的位移约减半（setDuck 空中快速下落随即接管）。
-  if (dy > 12 && dy > Math.abs(dx) * 1.5) {
+  // 下滑判定（R4-13 + R5-11 防误触）：dy>16px、纵向强主导（dy>1.8|dx|），
+  // 且是真手势——150ms 内滑出（快滑）或位移已 >32px（慢滑到底也算）。
+  // 旧版 12px+1.5 倍：点按时手指自然滚动 13px 就误判下滑、跳跃被取消下砸；
+  // 慢漂移（>150ms 才挪 16px）不再算手势。真快滑仍在 ~16px 处判定，
+  // 取消误触跳上升的时机只比 12px 晚几毫秒。
+  const elapsed = performance.now() - activePointer.t;
+  if (dy > 16 && dy > Math.abs(dx) * 1.8 && (elapsed <= 150 || dy > 32)) {
     activePointer.swiped = true;
     jumpBufferT = 0; // 下滑躲避无条件清跳跃缓冲：落地不许被之前的缓冲弹起来撞鸟（M12）
     if (activePointer.jumped && performance.now() - activePointer.t < 300) {
@@ -319,6 +396,7 @@ function showDomHint(text) {
   el.style.display = "block";
   clearTimeout(domHintTimer);
   domHintTimer = setTimeout(() => { el.textContent = domHintOrig; el.style.display = ""; if (running) el.hidden = true; }, 3500);
+  if (domHintTimer && domHintTimer.unref) domHintTimer.unref(); // Node 测试环境不被提示定时器拖住退出
 }
 $("full-btn").addEventListener("click", async () => {
   try {
@@ -352,20 +430,22 @@ function start() {
   // pendingFinish 时 4219 段已在冲线时落账（finishLine），显式点「再跑一次」直接开新局，不重复结算
   pendingFinish = false;
   reset(); clearFlashState(); egg("onStart"); // 新局清 flash 状态，防上局排队消息串局（R3-3）
-  save.runs++; persist();
+  save.runs++;
+  if (!persist()) flash("⚠️ 存档失败，本局局数可能没保存，别刷新", "bad"); // R2：start 落盘失败不许静默
   running = true; paused = false; lastTs = performance.now(); loopAcc = 0;
-  // DOM 段异常隔离（Q7）：renderUpgrades 等抛错不许留下 running=true 无循环的冻结局，
-  // scheduleLoop 放 finally 等价位置必达。
-  try {
-    syncToolButtons();
-    $("overlay").hidden = true;
-    setRotateHint(false);
-    const cb = continueBtn(); if (cb) cb.hidden = true;
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // 防空格误触残留焦点按钮
-    renderUpgrades(); // 局中禁用升级购买
-    beep(659, 0.15, "triangle", 0.07);
-    if (typeof startMusic === "function") startMusic();
-  } catch (e) {} finally { scheduleLoop(); }
+  setRunningLock(true); // R5-14 跑动锁滚动
+  // DOM 段异常隔离（Q7/R6）：overlay.hidden 最先且单独 try，之后每项各自
+  // try——一个按钮的 DOM 故障不许让结算页盖着游戏跑；scheduleLoop 必达。
+  const tryDom = (fn) => { try { fn(); } catch (e) {} };
+  tryDom(() => { $("overlay").hidden = true; });
+  tryDom(() => setRotateHint(false));
+  tryDom(() => { const cb = continueBtn(); if (cb) cb.hidden = true; });
+  tryDom(syncToolButtons);
+  tryDom(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }); // 防空格误触残留焦点按钮
+  tryDom(renderUpgrades); // 局中禁用升级购买
+  tryDom(() => beep(659, 0.15, "triangle", 0.07));
+  tryDom(() => { if (typeof startMusic === "function") startMusic(); });
+  scheduleLoop();
 }
 
 // 无尽模式继续按钮：优先用页面已有的，没有就动态建一个挂进 overlay-actions。
@@ -394,17 +474,20 @@ function continueEndless() {
   if (!pendingFinish) return;
   pendingFinish = false; endless = true;
   running = true; paused = false; lastTs = performance.now(); loopAcc = 0;
+  setRunningLock(true); // R5-14 无尽段同样锁滚动
   egg("onPause", false); egg("onResume"); // 冲线时通知过彩蛋暂停/结束，进无尽通知恢复（Q9）
-  // DOM 段异常隔离（Q7）：抛错不许消费掉无尽选择却不启循环
-  try {
-    $("overlay").hidden = true;
-    setRotateHint(false);
-    const cb = continueBtn(); if (cb) cb.hidden = true;
-    syncToolButtons(); renderUpgrades();
-    clearFlashState(); // 清冲线前排队的旧 flash，无尽开场第一条必须是无尽宣告（R3-3）
-    flash("♾️ 无尽模式！能跑多远算多远", "milestone");
-    if (typeof startMusic === "function") startMusic();
-  } catch (e) {} finally { scheduleLoop(); }
+  // DOM 段异常隔离（Q7/R6）：overlay.hidden 最先单独 try，每项各自隔离，
+  // 抛错不许消费掉无尽选择却不启循环、更不许结算页盖住无尽段。
+  const tryDom = (fn) => { try { fn(); } catch (e) {} };
+  tryDom(() => { $("overlay").hidden = true; });
+  tryDom(() => setRotateHint(false));
+  tryDom(() => { const cb = continueBtn(); if (cb) cb.hidden = true; });
+  tryDom(syncToolButtons);
+  tryDom(renderUpgrades);
+  clearFlashState(); // 清冲线前排队的旧 flash，无尽开场第一条必须是无尽宣告（R3-3）
+  flash("♾️ 无尽模式！能跑多远算多远", "milestone");
+  tryDom(() => { if (typeof startMusic === "function") startMusic(); });
+  scheduleLoop();
 }
 // 纪录文案：无尽最佳 / 最佳完赛用时（结算页统一展示，T1）
 function recordsText() {
@@ -414,7 +497,10 @@ function recordsText() {
   return s;
 }
 // 成就落账（异常隔离）：按传入 stats 判定，奖励分入账并 persist，返回展示文案。
-// persist 返回值必须消费（Q2）：落盘失败文案不许写已落账，改存档失败提示。
+// persist 文案时机统一（R2）：本函数只报奖励金额、不下「已落账/存档失败」
+// 结论——中间 persist 失败而调用方最后一次 persist 成功时，storage 里其实
+// 全在，旧文案会同屏自相矛盾。调用方在全部入账后做最后一次 persist，
+// 以那一次结果统一写文案（finishLine/finalizeRun 均如此）。
 // deferred notice 文案如实（Q3）：快照型成就（no-hit/speed/endless）不会「下局自动补发」，
 // 只能达成条件时重新判定；旧文案在此归一化，achievements 侧改了文案也不受影响。
 function settleAchievements(stats) {
@@ -426,9 +512,8 @@ function settleAchievements(stats) {
       else if (newly && newly.notice) achText = "<br>🏆 " + String(newly.notice).replace("下局重新判定补发", "达成条件时重新判定");
       if (newly && newly.pointsTotal) {
         save.points += newly.pointsTotal;
-        achText += persist()
-          ? "（成就奖励 +" + newly.pointsTotal + " 分）"
-          : "（成就奖励 +" + newly.pointsTotal + " 分，存档失败，别刷新）";
+        persist(); // 尽快落盘缩窗口；成败结论由调用方最后一次 persist 统一报（R2）
+        achText += "（成就奖励 +" + newly.pointsTotal + " 分）";
       }
     }
   } catch (e) {}
@@ -451,19 +536,23 @@ function appendAchText(base, add) {
 // 成就按 4219 段快照判定：无尽段撞击不没收 no-hit，金币/连击也不靠无尽拖长刷（T4）。
 function finishLine() {
   running = false; pendingFinish = true; finished4219 = true; finishTime = runTime;
-  if (typeof stopMusic === "function") stopMusic();
+  setRunningLock(false); // 完赛待选解锁滚动（R5-14）
+  if (typeof stopMusic === "function") stopMusic(); // 先停背景乐（会掐已排音效），再吹完赛大号角
+  const fanned = musicFanfare("finish");
   finishSnapshot = {
     dist: 4219, coins, hits, bestCombo, milestones: milestonesHit.size,
     finished: true, drinks: drinksRun, skateSmashes: skateSmashesRun, finishTimeSec: finishTime,
   };
-  const distPts = Math.floor(4219 / 35), coinPts = Math.floor(coins * 0.7), earned = distPts + coinPts;
+  const distPts = Math.floor(4219 / 35), coinPts = Math.floor(coins * 0.7);
+  const timePts = finishTimeBonus(finishTime); // V4 用时奖励，堵速度线掉分
+  const earned = distPts + coinPts + timePts;
   save.points += earned;
   save.best = 4219;
   const isBestTime = !(save.bestTime > 0) || finishTime < save.bestTime;
   if (isBestTime) save.bestTime = finishTime;
-  const persisted = persist(); // 先落账再展示：结算页关页面整局不蒸发；返回值决定文案（Q2）
-  const achText = settleAchievements(finishSnapshot);
-  finishSettlement = { earned, distPts, coinPts, achText, isBestTime, persisted };
+  const achText = settleAchievements(finishSnapshot); // 成就奖励先入账
+  const persisted = persist(); // 最后一次 persist 定文案（R2）：含成就奖励的总数落盘才算已落账
+  finishSettlement = { earned, distPts, coinPts, timePts, achText, isBestTime, persisted };
   egg("onEnd", 4219); egg("onPause", true); // 通知彩蛋本段结束（Q9）：runActive 清掉，pendingFinish 输 Konami 走蓄力分支
   lastScore = { d: 4219, coins, time: finishTime, endless: 0 };
   try { updateHud(); } catch (e) {}
@@ -472,7 +561,7 @@ function finishLine() {
     $("overlay-title").textContent = "🏁 4219 米完赛！用时 " + formatTime(finishTime) + (isBestTime ? "（最佳用时！）" : "");
     $("overlay-text").innerHTML = "🥇 全程马拉松完赛！传说中的冒险者！<br>金币 " + coins + " 枚，撞击 " + hits + " 次" +
       (bestCombo >= 2 ? "，最高擦身连击 x" + bestCombo : "") +
-      "，获得里程积分 " + earned + " 分（距离 " + distPts + " + 金币 " + coinPts + "，现有 " + save.points + " 分，" +
+      "，获得里程积分 " + earned + " 分（距离 " + distPts + " + 金币 " + coinPts + " + 用时奖励 " + timePts + "，现有 " + save.points + " 分，" +
       (persisted ? "已落账" : "存档失败，别刷新") + "）" +
       achText + "。<br>当前耐力 " + Math.max(0, Math.round(stamina)) + "，继续无尽模式将带着当前耐力挑战更远" + recordsText() + "。";
     $("start-btn").textContent = "再跑一次！";
@@ -480,7 +569,7 @@ function finishLine() {
     $("share-btn").hidden = false;
     $("share-btn").textContent = "复制成绩，去群里晒";
   } catch (e) {}
-  beep(880, 0.35, "triangle", 0.08);
+  if (!fanned) beep(880, 0.35, "triangle", 0.08); // 大号角已响就不叠旧 beep
   try { $("overlay").hidden = false; } catch (e) {}
   setRotateHint(true);
   announce("4219 米完赛，用时 " + formatTime(finishTime) + (persisted ? "，积分已落账" : "，存档失败别刷新") + "，可以继续无尽模式");
@@ -500,6 +589,7 @@ function finalizeRun(showOverlay) {
   if (finalized) return; // 防重复落账
   finalized = true;
   pendingFinish = false;
+  setRunningLock(false); // 结算解锁滚动（R5-14）
   if (typeof stopMusic === "function") stopMusic();
   const d = Math.floor(dist);
   const settled4219 = !!(finished4219 && finishSnapshot && finishSettlement);
@@ -515,7 +605,7 @@ function finalizeRun(showOverlay) {
     achText = appendAchText(achText, settleAchievements({
       dist: Math.max(0, d - 4219), coins: Math.max(0, coins - finishSnapshot.coins),
       runCoins: coins, // 全程金币只更新 bestCoins（achievements 约定）
-      bestCombo: 0, milestones: 0, endlessDist: d, countRun: false,
+      bestCombo, milestones: 0, endlessDist: d, countRun: false, // 全程 bestCombo 只更新 totals（delta 模式不判单局 combo）
     }));
   } else {
     distPts = Math.floor(d / 35); coinPts = Math.floor(coins * 0.7); earned = distPts + coinPts;
@@ -524,10 +614,10 @@ function finalizeRun(showOverlay) {
   }
   save.points += earned;
   if (d > 4219 && d > save.bestEndless) { save.bestEndless = d; isBestEndless = true; }
-  const persisted = persist(); // 返回值进结算文案（Q2）：失败不写已落账
   if (!settled4219) {
     achText = settleAchievements({ dist: d, coins, hits, bestCombo, milestones: milestonesHit.size, finished: finished4219 || d >= 4219, drinks: drinksRun, skateSmashes: skateSmashesRun, endlessDist: d, finishTimeSec: finished4219 ? finishTime : 0 });
   }
+  const persisted = persist(); // 最后一次 persist 定文案（R2）：成就奖励入账后再判落盘
   const medal = finished4219 || d >= 4219 ? "🥇 全程马拉松完赛！传说中的冒险者！"
     : d >= 3000 ? "🥈 银牌！离完赛只差一点点。"
     : d >= 2000 ? "🥉 铜牌！很了不起的距离。"
@@ -545,7 +635,7 @@ function finalizeRun(showOverlay) {
       "<br>金币 " + coins + " 枚，撞击 " + hits + " 次，" +
       (settled4219
         ? "无尽段增量积分 " + earned + " 分（距离 " + distPts + " + 金币 " + coinPts + "，4219 段 " + finishSettlement.earned + " 分" +
-          (finishSettlement.persisted ? "已在冲线时落账" : "冲线时存档失败") + "，现有 " + save.points + " 分" +
+          (finishSettlement.persisted ? "已在冲线时落账" : persisted ? "冲线时存档失败、本次已一并落账" : "冲线时存档失败") + "，现有 " + save.points + " 分" +
           (persisted ? "" : "，本次存档失败，别刷新") + "）"
         : "获得里程积分 " + earned + " 分（距离 " + distPts + " + 金币 " + coinPts + "，现有 " + save.points + " 分" +
           (persisted ? "" : "，存档失败，别刷新") + "）") +
@@ -584,8 +674,11 @@ function minGap(last, next) {
 // 旅行距离按当前逻辑宽动态算（W900→820，W560→510），上一个障碍生成点外推时按实际距离算。
 function spawnInterval(last, next, cur, base, lastRollV, nextRollV, lastTravel) {
   const desired = Math.max(base, minGap(last, next)); // 期望到达间隔
-  const travelDist = (W + 50) - (player ? player.x : 130);
-  const travel = (k, rollV, distV) => (distV || travelDist) / (cur + (k === "snow" ? (rollV || 130) : 0));
+  const px = player ? player.x : 130;
+  // 旅行距离按外推后实际 spawnX 算（R5-12）：spawnX = max(W+50, px+迎面速×0.95)，
+  // 爆发/雪球时障碍生成得更远、到达更晚，旧版按名义 W+50 算会把空档拉长。
+  const travelDistFor = (k, rollV) => Math.max(W + 50, px + (cur + (k === "snow" ? (rollV || 130) : 0)) * 0.95) - px;
+  const travel = (k, rollV, distV) => (distV || travelDistFor(k, rollV)) / (cur + (k === "snow" ? (rollV || 130) : 0));
   return Math.max(0.5, desired + travel(last, lastRollV, lastTravel) - travel(next, nextRollV, 0));
 }
 function spawnObstacle(kind, x, rollV) {
@@ -611,16 +704,18 @@ function spawnObstacle(kind, x, rollV) {
     y: flying ? GROUND - 52 : GROUND,
   });
 }
-function spawnItem(forced) {
+function spawnItem(forced, excludeDrink) {
   // 保底饮料（T5/U5）：旱期到阈值强制生成，且固定站立可吃高度（GROUND-50，站立判定中心
   // GROUND-34、容差 58，不用跳）。计数喝到才清零（拾取处清），生成不清零——
   // 生成了没喝到（跳障碍错过/高空跳过）旱期继续累计，下一次判定还会补。
-  const pity = forced || itemsSinceDrink >= DRINK_PITY;
+  // excludeDrink（V6）：保底在途/满耐力待命时判定照常出非饮料道具，只禁第二瓶。
+  const pity = !excludeDrink && (forced || itemsSinceDrink >= DRINK_PITY);
   let emoji;
   if (pity) emoji = "🥤";
   else {
     // 低耐力保命池阈值按上限比例 30%（U11）：满级上限 250 时不再等到 12% 才触发
-    const pool = stamina < maxStamina() * 0.3 ? ["🥤","🥤","🥤","🥤","🧲","🛡️","⚡","🛼"] : ["🥤", "🥤", "🥤", "🧲", "🛡️", "⚡", "🛼", "🎅"];
+    let pool = stamina < maxStamina() * 0.3 ? ["🥤","🥤","🥤","🥤","🧲","🛡️","⚡","🛼"] : ["🥤", "🥤", "🥤", "🧲", "🛡️", "⚡", "🛼", "🎅"];
+    if (excludeDrink) pool = pool.filter((e) => e !== "🥤");
     emoji = pool[Math.floor(Math.random() * pool.length)];
   }
   if (emoji !== "🥤") itemsSinceDrink = Math.min(DRINK_PITY, itemsSinceDrink + 1); // 非饮料生成算旱一格，封顶防溢出
@@ -630,12 +725,15 @@ function spawnItem(forced) {
 }
 // 道具判定（每 2.6s 一次）：生成门没过（旱期）也计入保底计数（T5），
 // 连续 DRINK_PITY 次判定没喝到饮料后，下一次判定绕过生成门必出低空保底饮料（U5）。
-// 场上已有未喝的饮料时不连出第二瓶（上限一瓶在途），计数封顶等它被喝掉或错过。
+// V6：保底在途时判定不堵门——照常过生成门出非饮料道具（只禁第二瓶）；
+// 耐力 >80% 上限时保底不发、计数封顶待命（开局满格发保底大半溢出浪费），
+// 同样照常出非饮料道具；耐力降到 80% 以下的下一次判定保底立即补发。
 function spawnItemCheck() {
   const drinkOnScreen = items.some((it) => it.emoji === "🥤" && !it.got);
   if (itemsSinceDrink >= DRINK_PITY) {
-    if (!drinkOnScreen) spawnItem(true);
-    return; // 饮料在途：本判定不生成任何道具，防连出两瓶
+    if (!drinkOnScreen && stamina <= maxStamina() * 0.8) { spawnItem(true); return; }
+    if (Math.random() < itemChance() * 4) spawnItem(false, true); // 在途/满耐力：非饮料照常
+    return; // 计数封顶待命，不因判定无道具溢出
   }
   if (Math.random() < itemChance() * 4) spawnItem();
   else itemsSinceDrink = Math.min(DRINK_PITY, itemsSinceDrink + 1); // 判定无道具同样算旱一格
@@ -646,15 +744,18 @@ function spawnCoins() {
   for (let i = 0; i < n; i++) coinList.push({ x: sx + i * 42, y });
 }
 
-// flash 优先级队列（R3-3/U8）：bad/milestone(3) > info 教学(2) > good(1)。
+// flash 优先级队列（R3-3/U8/V11）：bad/milestone(3) > info 教学(2) > good(1)。
 // · info 被高优先级挡住时入队重播；抢占只清 good，info/milestone 不被 bad 清掉
-// · 队列条目带过期时间（info 6s、其余 3.2s）：迟到太久的教学/里程碑不再重播串话
-// · 同级重要消息排队；good 低优先级被挡直接丢弃（道具提示过期无意义）
+// · info 不设过期（V11）：旧版排队超 6s 静默丢弃，首见飞鸟教学就这么过期了；
+//   队列上限 3 条、每条 1.6s，正常等待本就 <5s，过期只发生在连环抢占时，
+//   那时更不该丢教学。其余条目 3.2s 过期（迟到里程碑重播串话）。
+// · 队列满全是 info 时合并播报（新旧拼一条），不挤掉最旧教学（V11）。
+// · good 低优先级被挡直接丢弃（道具提示过期无意义）
 const FLASH_PRIO = { bad: 3, milestone: 3, info: 2, good: 1 };
 function clearFlashState() { flashText = ""; flashT = 0; flashKind = "good"; flashPrio = 0; flashQueue = []; }
 function pruneFlashQueue() {
   const now = performance.now();
-  flashQueue = flashQueue.filter((q) => now - (q.at || 0) < (q.prio === 2 ? 6000 : 3200));
+  flashQueue = flashQueue.filter((q) => q.prio === 2 || now - (q.at || 0) < 3200);
 }
 function showFlash(text, kind, prio) {
   flashText = text; flashT = 1.6; flashKind = kind; flashPrio = prio;
@@ -666,12 +767,22 @@ function showFlash(text, kind, prio) {
 function queueFlash(text, kind, prio) {
   pruneFlashQueue();
   if (flashQueue.length >= 3) {
-    // 队列满：先挤 good、其次 milestone/bad，info 最后挤（U8）
+    // 队列满：先挤 good、其次 milestone/bad，info 不挤（U8/V11）
     let gi = flashQueue.findIndex((q) => q.prio < 2);
     if (gi < 0) gi = flashQueue.findIndex((q) => q.prio > 2);
     if (gi >= 0) flashQueue.splice(gi, 1);
-    else if (prio < 2) return;
-    else flashQueue.shift(); // 全是 info 且新条目也是 info：挤最旧一条（大概率已过期语境）
+    else if (prio < 2) return; // good 丢弃无妨
+    else if (prio === 2) {
+      // 全是 info 且新条目也是 info：合并进最后一条一起播报，不静默丢教学（V11）
+      const last = flashQueue[flashQueue.length - 1];
+      if (!last.text.includes(text)) last.text += "；" + text;
+      last.at = performance.now();
+      return;
+    } else {
+      // 全是 info 且新条目是 milestone/bad：最旧 info 合并进新条目文本一起播
+      const evicted = flashQueue.shift();
+      text = evicted.text + "；" + text;
+    }
   }
   flashQueue.push({ text, kind, prio, at: performance.now() });
 }
@@ -720,14 +831,36 @@ const STEP = 1 / 120;
 let loopAcc = 0;
 function loop(ts) {
   rafId = 0;
-  if (!running || paused) return;
+  if (paused) return;
+  // 非跑动一般停循环；里程碑烟花未播完（fxAnimUntil 内）时多续几帧，
+  // 否则完赛帧刚 burst 的烟花会冻在结算页后面（只更新特效+重绘，不跑物理/HUD）
+  if (!running && performance.now() >= fxAnimUntil) return;
   const frameDt = Math.min(Math.max((ts - lastTs) / 1000, 0), 0.25); lastTs = ts;
-  loopAcc += frameDt;
+  if (running) {
+    loopAcc = Math.min(loopAcc + frameDt, 0.25); // 累加器封顶 0.25s（R7）：异常膨胀也不许一帧追赶上千步
+    try {
+      let steps = 0;
+      while (loopAcc >= STEP && steps < 30 && running && !paused) {
+        loopAcc -= STEP; steps++; // 先扣后跑（R7）：update 抛错也不欠账膨胀
+        update(STEP);
+      }
+      if (loopAcc >= STEP) loopAcc = 0; // 步数封顶后剩余丢弃，与 0.25 cap 同口径
+    } catch (e) { loopAcc = 0; } // update 异常清累加器、不连带跳过本帧 draw（Q7/R7）
+  }
+  // 特效推进每帧一次（effects 内部按 dt 积分并 clamp，子步进里调会重复推进雪尘基线）
   try {
-    while (loopAcc >= STEP && running && !paused) { update(STEP); loopAcc -= STEP; }
-  } catch (e) {} // update 异常不许连带跳过本帧 draw（Q7）
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.update === "function")
+      ArisuEffects.update(frameDt, {
+        running: running && !paused, speed: curSpeedNow || 0,
+        reducedMotion: REDUCED_MOTION,
+        playerX: player ? player.x : undefined, playerY: player ? player.y : undefined,
+      });
+  } catch (e) {}
+  if (running && player && (burstT > 0 || skateT > 0))
+    fxTrail(player.x - 18, player.y - 26, burstT > 0 ? "#ffd94d" : "#bfe9ff"); // 爆发金/轮滑冰蓝拖尾，内部限流
+  if (running) { try { updateHud(); } catch (e) {} } // HUD 每帧一次（R11），不再每子步进写 DOM
   try { draw(); } catch (e) {}
-  if (running && !paused) scheduleLoop(); // 单帧异常不许杀死主循环
+  if ((running && !paused) || performance.now() < fxAnimUntil) scheduleLoop(); // 单帧异常不许杀死主循环
 }
 
 function update(dt) {
@@ -772,7 +905,12 @@ function update(dt) {
       stamina = Math.min(maxStamina(), stamina + c.st);
       coins += c.coins;
       flash("🎁 " + c.m + " 米宝箱！" + (c.st ? "耐力 +" + c.st + "，" : "") + "金币 +" + c.coins, "milestone");
-      announce(c.m + " 米里程碑达成"); beep(784,0.2,"triangle",0.08); setTimeout(()=>beep(1047,0.25,"triangle",0.08),140);
+      announce(c.m + " 米里程碑达成");
+      fxBurst(player.x + 70, GROUND - 150, ["#ffd75e", "#ff8fb2", "#8fe3ff"], 80); // 里程碑大烟花（n≥40 烟花模式）
+      fxBurst(player.x - 30, GROUND - 195, ["#a8e6b0", "#ffd75e", "#ffffff"], 50);
+      fxAnimUntil = performance.now() + 2600; // 完赛/死亡紧随其后时 loop 续播烟花
+      // 4219 的号角交给 finishLine 的 fanfare("finish")（先 stopMusic 再吹），这里不双响
+      if (c.m >= 4219 || !musicFanfare()) { beep(784,0.2,"triangle",0.08); setTimeout(()=>beep(1047,0.25,"triangle",0.08),140); }
     }
   });
 
@@ -815,11 +953,12 @@ function update(dt) {
     if (!o.hit && Math.abs(o.x - px) < hitW && pBot > oTop + 8 && pTop < oBot - 6) {
       o.hit = true;
       // 爆发/轮滑击碎优先于无敌帧：无敌帧内撞碎照常发奖；无敌帧只挡真撞判定
-      if (burstT > 0) { o.smashed = true; flash("⚡ 极速爆发，撞碎它！"); coins += 2; }
-      else if (skateT > 0 && !o.flying) { o.smashed = true; skateSmashesRun++; coins += 3; flash("🛼 轮滑鞋碾碎障碍！金币 +3"); beep(660,0.14,"triangle",0.07); }
+      if (burstT > 0) { o.smashed = true; flash("⚡ 极速爆发，撞碎它！"); coins += 2; fxBurst(o.x, o.y - o.h / 2, ["#ffd94d", "#fff3c4", "#ffffff"], 20); }
+      else if (skateT > 0 && !o.flying) { o.smashed = true; skateSmashesRun++; coins += 3; flash("🛼 轮滑鞋碾碎障碍！金币 +3"); beep(660,0.14,"triangle",0.07); fxBurst(o.x, o.y - o.h / 2, ["#bfe9ff", "#ffffff", "#8fe3ff"], 20); }
       else if (invulnT > 0) { /* 无敌帧内穿过：不计 hit、不计连击、不耗护盾 */ }
       else if (shield) { // 护盾挡下：不计 hits、不清连击，+6 耐力，0.5s 无敌防连环
         shield = false; o.smashed = true; invulnT = 0.5;
+        fxBurst(o.x, o.y - o.h / 2, ["#9fd8ff", "#5aa9e6", "#ffffff"], 18);
         stamina = Math.min(maxStamina(), stamina + 6); floater("+6", "#9fd8ff");
         flash("🛡️ 绝对防御挡下撞击！耐力 +6");
       } else { // 真撞：只有这里计 hits，0.7s 无敌帧防连撞（不再罩住下一个障碍白送通行）
@@ -849,6 +988,7 @@ function update(dt) {
     it.x -= curSpeed * dt;
     if (Math.abs(it.x - px) < 42 && Math.abs(it.y - (player.y - 34)) < 58) {
       it.got = true; beep(880,0.16,"triangle",0.07);
+      fxBurst(it.x, it.y, { "🥤": "#7dffc4", "🧲": "#9fd8ff", "🛡️": "#5aa9e6", "⚡": "#ffd94d", "🛼": "#bfe9ff", "🎅": "#ff8fb2" }[it.emoji] || "#ffd75e", 16);
       if (it.emoji === "🥤") { drinksRun++; itemsSinceDrink = 0; // 保底计数喝到才清零（U5）；饮料回耐，溢出 2:1 转金币
         const gain = Math.max(0, Math.min(DRINK_STAMINA, maxStamina() - stamina)); // 钳制：stamina 超上限时 gain 不为负、溢出不反向印钞（T15）
         const bonus = Math.floor((DRINK_STAMINA - gain) / 2);
@@ -882,14 +1022,17 @@ function update(dt) {
         magnetCoins += 1;
         if (magnetCoins >= 6) { magnetCoins -= 6; stamina = Math.min(maxStamina(), stamina + 1); floater("🧲+1", "#9fd8ff"); }
       }
-      if (nowMs - lastCoinBeep > 70) { lastCoinBeep = nowMs; beep(990,0.06,"sine",0.02); }
+      fxBurst(c.x, c.y, "#ffd75e", 9);
+      // 拾取琶音随连击升调；静音/节流/模块缺失时回退旧 beep（同一 70ms 限频门）
+      if (nowMs - lastCoinBeep > 70) { lastCoinBeep = nowMs; if (!musicArpeggio(combo)) beep(990,0.06,"sine",0.02); }
     }
   });
 
   egg("update", dt, { dist, coins, running, paused, player });
   if (!finished4219 && dist >= 4219) { dist = 4219; draw(); finishLine(); return; } // 冲线先结算，可继续无尽
   if (stamina <= 0) { stamina = 0; draw(); gameOver(); return; }
-  updateHud();
+  // updateHud 不在这里（R11）：固定步长 120 步/秒，每步写 DOM 太贵；
+  // loop 每帧调一次，结算路径（finishLine/finalizeRun）各自显式刷。
 }
 
 const hudCache = {};
@@ -924,10 +1067,11 @@ function updateStaminaHud(pct) {
     pctEl.style.fontWeight = pct < 25 ? "bold" : "";
     const bar = $("stamina-bar"); if (bar) bar.setAttribute("aria-valuenow", pct);
   }
-  if (pct < 25 && !REDUCED_MOTION) { // 低耐力红色脉冲警告
-    const glow = 0.45 + 0.4 * Math.sin(performance.now() / 160);
-    $("stamina-fill").style.boxShadow = "0 0 16px rgba(255,80,80," + glow.toFixed(2) + ")";
-  } else if (hudCache.staminaGlow) { $("stamina-fill").style.boxShadow = ""; }
+  if (pct < 25 && !REDUCED_MOTION) { // 低耐力红色脉冲警告（glow 量化缓存，R11）
+    const glow = Math.round((0.45 + 0.4 * Math.sin(performance.now() / 160)) * 20) / 20;
+    const shadow = "0 0 16px rgba(255,80,80," + glow.toFixed(2) + ")";
+    if (hudCache.staminaShadow !== shadow) { hudCache.staminaShadow = shadow; $("stamina-fill").style.boxShadow = shadow; }
+  } else if (hudCache.staminaGlow) { hudCache.staminaShadow = ""; $("stamina-fill").style.boxShadow = ""; }
   hudCache.staminaGlow = pct < 25 && !REDUCED_MOTION;
 }
 
@@ -940,36 +1084,64 @@ function draw() {
   }
 }
 function drawInner() {
-  // theme 三件套逐个守卫：版本混搭缺 aurora 时只少极光，不许整帧抛错盲跑
+  const tSec = performance.now() / 1000;
+  const stage = (typeof themeStage === "function") ? themeStage(dist) : undefined; // scenery 缺 stage 时按 dist 推导
+  // 远景：scenery 分层视差（天空/星月/极光/远山/松林/小屋/栅栏路灯）；
+  // 模块缺失或抛错回退 theme 天空 + 旧月亮小树（下方 shake 内补画），不双画
+  let sceneryBg = false;
   try {
-    if (typeof skyGradient === "function") {
-      skyGradient(ctx, dist, W, H);
-      if (dist > 1400 && dist < 3300 && typeof aurora === "function" && typeof auroraAlpha === "function")
-        aurora(ctx, performance.now() / 1000, W, auroraAlpha(dist));
-    } else ctx.clearRect(0, 0, W, H);
-  } catch (e) { try { ctx.clearRect(0, 0, W, H); } catch (e2) {} }
+    if (typeof ArisuScenery !== "undefined" && ArisuScenery && typeof ArisuScenery.drawBackground === "function") {
+      ArisuScenery.drawBackground(ctx, W, H, GROUND, dist, tSec, stage);
+      sceneryBg = true;
+    }
+  } catch (e) { sceneryBg = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!sceneryBg) {
+    // theme 三件套逐个守卫：版本混搭缺 aurora 时只少极光，不许整帧抛错盲跑
+    try {
+      if (typeof skyGradient === "function") {
+        skyGradient(ctx, dist, W, H);
+        if (dist > 1400 && dist < 3300 && typeof aurora === "function" && typeof auroraAlpha === "function")
+          aurora(ctx, tSec, W, auroraAlpha(dist));
+      } else ctx.clearRect(0, 0, W, H);
+    } catch (e) { try { ctx.clearRect(0, 0, W, H); } catch (e2) {} }
+  }
   ctx.save();
   if (shake > 0 && !REDUCED_MOTION) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8);
-  // 雪地地面层（skyGradient 铺满全画布，必须在它之后补地面，否则下 28% 是天空色）
-  const groundGrad = ctx.createLinearGradient(0, GROUND, 0, H);
-  groundGrad.addColorStop(0, "#eef5fc"); groundGrad.addColorStop(1, "#cfdff0");
-  ctx.fillStyle = groundGrad;
-  ctx.fillRect(-20, GROUND, W + 40, H - GROUND + 20);
-  ctx.fillStyle = "rgba(120,160,200,.6)";
-  ctx.fillRect(-20, GROUND, W + 40, 2); // 地面高光边，标定落点
-  // 月亮与远山
-  ctx.font = "40px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🌕", W - 90, 58);
-  ctx.font = "30px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
-  for (let i = 0; i < 7; i++) {
-    const x = ((i * 190 - (dist * 6) % 190) + W) % (W + 60) - 30;
-    ctx.fillStyle = "rgba(24,48,78,.32)"; ctx.beginPath();
-    ctx.moveTo(x, GROUND - 34); ctx.lineTo(x - 11, GROUND - 2); ctx.lineTo(x + 11, GROUND - 2); ctx.closePath(); ctx.fill();
+  // 地面：scenery 雪地/跑道压痕/路灯光池（在 shake 内与实体对齐）；
+  // 失败回退旧雪地渐变 + 高光边 + 跑道虚线
+  let sceneryGround = false;
+  try {
+    if (typeof ArisuScenery !== "undefined" && ArisuScenery && typeof ArisuScenery.drawGround === "function") {
+      ArisuScenery.drawGround(ctx, W, H, GROUND, dist, tSec);
+      sceneryGround = true;
+    }
+  } catch (e) { sceneryGround = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!sceneryGround) {
+    // 雪地地面层（天空铺满全画布，必须在它之后补地面，否则下 28% 是天空色）
+    const groundGrad = ctx.createLinearGradient(0, GROUND, 0, H);
+    groundGrad.addColorStop(0, "#eef5fc"); groundGrad.addColorStop(1, "#cfdff0");
+    ctx.fillStyle = groundGrad;
+    ctx.fillRect(-20, GROUND, W + 40, H - GROUND + 20);
+    ctx.fillStyle = "rgba(120,160,200,.6)";
+    ctx.fillRect(-20, GROUND, W + 40, 2); // 地面高光边，标定落点
   }
-  // 跑道（深色虚线压在雪面上，黎明底色下也看得见）
-  ctx.fillStyle = "rgba(70,110,150,.45)";
-  for (let i = 0; i < 12; i++) {
-    const x = ((i * 110 - (dist * 14) % 110) + W) % (W + 60) - 30;
-    ctx.fillRect(x, GROUND + 16, 52, 5);
+  if (!sceneryBg) {
+    // 旧月亮与远山小树（scenery 在场时它已画，不重复）
+    ctx.font = "40px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif"; ctx.fillText("🌕", W - 90, 58);
+    ctx.font = "30px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
+    for (let i = 0; i < 7; i++) {
+      const x = ((i * 190 - (dist * 6) % 190) + W) % (W + 60) - 30;
+      ctx.fillStyle = "rgba(24,48,78,.32)"; ctx.beginPath();
+      ctx.moveTo(x, GROUND - 34); ctx.lineTo(x - 11, GROUND - 2); ctx.lineTo(x + 11, GROUND - 2); ctx.closePath(); ctx.fill();
+    }
+  }
+  if (!sceneryGround) {
+    // 跑道（深色虚线压在雪面上，黎明底色下也看得见）
+    ctx.fillStyle = "rgba(70,110,150,.45)";
+    for (let i = 0; i < 12; i++) {
+      const x = ((i * 110 - (dist * 14) % 110) + W) % (W + 60) - 30;
+      ctx.fillRect(x, GROUND + 16, 52, 5);
+    }
   }
   // 里程碑牌
   MILESTONES.forEach((m) => {
@@ -982,13 +1154,49 @@ function drawInner() {
       ctx.fillStyle = "#fff"; ctx.fillText(m + "m", player.x + ahead - 8, GROUND - 46);
     }
   });
-  // 金币与道具
-  ctx.font = "26px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
-  coinList.forEach((c) => ctx.fillText("🪙", c.x - 13, c.y + 9));
-  ctx.font = "34px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
-  items.forEach((it) => ctx.fillText(it.emoji, it.x - 17, it.y + 12));
-  // 障碍（先画地面投影标定落点 R4-9：飞鸟投影更淡更小，雪球/地面障碍贴地椭圆）
-  obstacles.forEach((o) => {
+  // 特效层（远/中层雪 + 脚下雪尘 + 粒子 + 地面反光）：地面之后、实体之前
+  let effectsDrawn = false;
+  try {
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.draw === "function") {
+      ArisuEffects.draw(ctx, W, H, GROUND, tSec);
+      effectsDrawn = true;
+    }
+  } catch (e) { effectsDrawn = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  // 金币与道具：矢量精灵优先，模块缺失/抛错回退旧 emoji（按类回退，不双画整类）
+  const sprites = (typeof ArisuSprites !== "undefined" && ArisuSprites) ? ArisuSprites : null;
+  let coinsDrawn = false;
+  try {
+    if (sprites && typeof sprites.drawCoin === "function") {
+      coinList.forEach((c) => sprites.drawCoin(ctx, c, tSec));
+      coinsDrawn = true;
+    }
+  } catch (e) { coinsDrawn = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!coinsDrawn) {
+    ctx.font = "26px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
+    coinList.forEach((c) => ctx.fillText("🪙", c.x - 13, c.y + 9));
+  }
+  let itemsDrawn = false;
+  try {
+    if (sprites && typeof sprites.drawItem === "function") {
+      items.forEach((it) => sprites.drawItem(ctx, it, tSec));
+      itemsDrawn = true;
+    }
+  } catch (e) { itemsDrawn = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!itemsDrawn) {
+    ctx.font = "34px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
+    items.forEach((it) => ctx.fillText(it.emoji, it.x - 17, it.y + 12));
+  }
+  // 障碍：矢量精灵（含地面投影/雪球滚动，模块内已画，旧投影不叠加）；
+  // 模块缺失/抛错回退旧 emoji + 投影 + 雪球手绘
+  let obstaclesDrawn = false;
+  try {
+    if (sprites && typeof sprites.drawObstacle === "function") {
+      obstacles.forEach((o) => { if (!o.smashed) sprites.drawObstacle(ctx, o, GROUND, tSec); });
+      obstaclesDrawn = true;
+    }
+  } catch (e) { obstaclesDrawn = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!obstaclesDrawn) obstacles.forEach((o) => {
+    // 先画地面投影标定落点 R4-9：飞鸟投影更淡更小，雪球/地面障碍贴地椭圆
     if (o.smashed) return;
     if (o.x > -60 && o.x < W + 80) {
       ctx.save();
@@ -1014,18 +1222,44 @@ function drawInner() {
     ctx.font = (o.flying ? 38 : 54) + "px \"Apple Color Emoji\",\"Segoe UI Emoji\",\"Noto Color Emoji\",serif";
     ctx.fillText(o.emoji, o.x - (o.flying ? 19 : 24), o.y); // 飞鸟字形 38px，中心对齐判定 x（R4-9）
   });
-  // 画外障碍边缘预警（R4-2 爆发/雪球预警）：生成点外推后障碍在画外，
-  // 右边缘按障碍高度闪烁标记，入画前就给决策时间（竖屏/爆发时尤其重要）
+  // 画外障碍边缘预警（R4-2 + R5-1）：常亮不闪烁——旧版 220ms 闪烁灭相位
+  // 与 640 速标记寿命 0.216s 同量级，约一半概率整段不出现；减动效用户
+  // 同样常亮（无闪烁即合规）。按预计到达时间变色（>0.6s 黄、>0.35s 橙、
+  // 其余红），图标分类型（飞鸟 🦉/雪球 ⚪/地面障碍本体 emoji）；
+  // eta>1.1s 不显示（R5-12：爆发结束远障碍慢慢爬时不提前假警报）。
   if (running && !paused) {
     const off = obstacles.filter((o) => !o.smashed && o.x > W + 10).sort((a, b) => a.x - b.x)[0];
-    if (off && Math.floor(performance.now() / 220) % 2 === 0) {
-      ctx.font = "bold 26px sans-serif"; ctx.textAlign = "right";
-      ctx.fillStyle = "rgba(255,107,107,.92)";
-      ctx.fillText(off.flying ? "🦉◀" : "⚠️◀", W - 6, Math.max(34, off.y - off.h / 2));
-      ctx.textAlign = "left";
+    if (off) {
+      const eta = (off.x - player.x) / Math.max(1, (curSpeedNow || speed || 330) + (off.roll || 0));
+      if (eta <= 1.1) {
+        const icon = off.snowball ? "⚪" : off.flying ? "🦉" : (off.emoji || "⚠️");
+        const label = icon + "◀";
+        ctx.font = "bold 26px sans-serif"; ctx.textAlign = "right";
+        const my = Math.max(34, off.y - off.h / 2);
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(8,18,32,.55)";
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(W - tw - 18, my - 26, tw + 12, 34, 10); else ctx.rect(W - tw - 18, my - 26, tw + 12, 34);
+        ctx.fill();
+        ctx.fillStyle = eta > 0.6 ? "rgba(255,217,77,.95)" : eta > 0.35 ? "rgba(255,160,80,.95)" : "rgba(255,107,107,.95)";
+        ctx.fillText(label, W - 6, my);
+        ctx.textAlign = "left";
+      }
     }
   }
-  // 玩家：光环 + 跑者（无敌帧闪烁；光环/护盾先画深色衬边，黎明底色下不被洗掉）
+  // 玩家：矢量精灵（光环/护盾圈/轮滑/圣诞帽/无敌闪烁/投影全在模块内，旧的不叠加）；
+  // 模块缺失/抛错回退旧光环 + emoji 跑者
+  let playerDrawn = false;
+  try {
+    if (sprites && typeof sprites.drawPlayer === "function") {
+      sprites.drawPlayer(ctx, player, {
+        t: tSec, shield: shield, burst: burstT > 0, skate: skateT > 0,
+        hat: hatT > 0, invuln: invulnT, combo: combo,
+      });
+      playerDrawn = true;
+    }
+  } catch (e) { playerDrawn = false; try { ctx.globalAlpha = 1; } catch (e2) {} }
+  if (!playerDrawn) {
   const bob = !REDUCED_MOTION && player.y >= GROUND && !player.ducking ? Math.abs(Math.sin(player.runPhase)) * 7 : 0;
   if (invulnT > 0 && Math.floor(invulnT * 12) % 2 === 0) ctx.globalAlpha = 0.35;
   const halo = () => { // 老浏览器无 ellipse 时用圆回退，光环不许拖死整帧
@@ -1047,6 +1281,7 @@ function drawInner() {
     ctx.strokeStyle = "rgba(90,169,230,.85)"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(player.x, player.y - 32, 42, 0, Math.PI * 2); ctx.stroke();
   }
+  } // !playerDrawn 旧玩家绘制结束
   ctx.restore();
   // 彩蛋 draw 状态兜底（Q8 app 侧）：save/restore 配对 + 显式重置，
   // 彩蛋内部抛错/漏 restore 时 shadowBlur/alpha 不泄漏进后续雪花/flash
@@ -1054,6 +1289,14 @@ function drawInner() {
   egg("draw", ctx, { dist, player, running, W, H, GROUND });
   try { ctx.restore(); } catch (e) {}
   ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.textAlign = "left";
+  // 特效覆盖层（近层大雪花 + 速度线 + 阶段色调/光晕/暗角）：实体之后、HUD（飘字/flash）之前
+  let overlayDrawn = false;
+  try {
+    if (typeof ArisuEffects !== "undefined" && ArisuEffects && typeof ArisuEffects.drawOverlay === "function") {
+      ArisuEffects.drawOverlay(ctx, W, H, tSec, stage);
+      overlayDrawn = true;
+    }
+  } catch (e) { overlayDrawn = false; try { ctx.globalAlpha = 1; ctx.shadowBlur = 0; } catch (e2) {} }
   // canvas 按下涟漪（R4-13）：350ms 扩散淡出
   if (tapRipples.length) {
     const nowMs = performance.now();
@@ -1068,14 +1311,16 @@ function drawInner() {
     });
     ctx.globalAlpha = 1;
   }
-  // 雪花
+  // 旧雪花：effects 三层雪在场时不叠加，模块全缺才回退这一层
+  if (!effectsDrawn && !overlayDrawn) {
   ctx.fillStyle = "rgba(255,255,255,.85)";
-  const snowT = performance.now() / 1000;
+  const snowT = tSec;
   for (let i = 0; i < (REDUCED_MOTION ? 12 : 45); i++) {
     const sx = (i * 137 + Math.sin(snowT + i) * 22) % W;
     const sy = (i * 89 + snowT * (26 + (i % 5) * 9)) % H;
     ctx.beginPath(); ctx.arc(sx, sy, Math.min(2.2, (1.4 + (i % 3)) * Math.min(1, 900 / Math.max(320, canvas.clientWidth || 900))), 0, Math.PI * 2); ctx.fill();
   }
+  } // 旧雪花回退结束
   if (hitFlashT > 0) { // 碰撞红色 vignette，0.25s 淡出
     const a = Math.min(1, hitFlashT / 0.25) * 0.38;
     const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, W * 0.62);
@@ -1123,9 +1368,11 @@ function drawInner() {
 
 // ---- 升级面板 ----
 const UPGRADES = [
-  { key: "stamina", el: "up-stamina", name: "💪 耐力", desc: "上限 +15" },
-  { key: "speed", el: "up-speed", name: "👟 速度", desc: "更快·耐力消耗-3%/级" },
-  { key: "luck", el: "up-luck", name: "🍀 幸运", desc: "道具更常出现" },
+  { key: "stamina", el: "up-stamina", name: "💪 耐力", desc: "上限 +15（性价比高，先点）" },
+  // V4 性价比提示：同价对比耐力/幸运完赛率收益远高于速度，面板明说；
+  // 速度的回报在完赛用时奖励分 + 减耗，别让玩家满耐力时买速度还掉分。
+  { key: "speed", el: "up-speed", name: "👟 速度", desc: "更快·耐力消耗-3%/级·完赛越快奖励分越多（性价比：先耐力/幸运）" },
+  { key: "luck", el: "up-luck", name: "🍀 幸运", desc: "道具更常出现（性价比高，先点）" },
 ];
 function upgradeCost(lv) { return 30 + lv * 35 + lv * lv * 10; } // 二次增长，拉长毕业周期
 function renderUpgrades() {
@@ -1135,7 +1382,7 @@ function renderUpgrades() {
     const lv = save.up[u.key], cost = upgradeCost(lv);
     const btn = $(u.el);
     const maxed = lv >= UP_MAX[u.key];
-    const desc = u.key === "speed" && lv >= 8 ? "更快（减耗已满）" : u.desc; // 减耗 -3%/级、Lv.8 触顶 -24%，6–8 级仍有收益
+    const desc = u.key === "speed" && lv >= 8 ? "更快（减耗已满）·完赛越快奖励分越多" : u.desc; // 减耗 -3%/级、Lv.8 触顶 -24%，6–8 级仍有收益
     btn.innerHTML = u.name + " Lv." + lv + "<br>" + desc + " · " + (maxed ? "已满级" : cost + " 分" + (save.points < cost ? "（还差 " + (cost - save.points) + "）" : "")) +
       ((running || pendingFinish) && !maxed ? "（本局结束后可升级）" : "");
     btn.disabled = maxed || save.points < cost || running || pendingFinish; // 局中/暂停/完赛待无尽禁买（T3）
@@ -1154,16 +1401,41 @@ UPGRADES.forEach((u) => {
     const cost = upgradeCost(save.up[u.key]);
     if (save.points < cost) return;
     save.points -= cost; save.up[u.key]++; // 只升等级，下局 reset 时生效
-    if (!persist()) flash("⚠️ 存档失败，升级可能没保存，别刷新", "bad"); // Q2：返回值不许无视
+    if (!persist()) {
+      // R2：非 running 时 flash 不绘制、flashT 不衰减，玩家看不见——
+      // DOM 提示（rotate-hint + aria-live）为主，flash+draw 补一帧为辅。
+      flash("⚠️ 存档失败，升级可能没保存，别刷新", "bad");
+      showDomHint("⚠️ 存档失败，升级可能没保存，别刷新");
+      draw();
+    }
     renderUpgrades();
   });
 });
 
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { clearDuck(); if (running && !paused) togglePause(); } // 切后台清下蹲源 + 自动暂停
-});
+// 局中关页面落账（V10）：running 且 dist>100 时 visibilitychange/pagehide
+// 直接结算（积分/最佳/totals 同步落盘），跑 4000m 关页面不再蒸发；
+// 回来看到的是结算页。dist≤100 的短局仍走自动暂停，不值得结算打断。
+// pendingFinish 时 running=false 且 4219 段已落账，不重复结；无尽段
+// running=true，finalizeRun 只结增量。finalized 守卫防双事件重复落账。
+function settleOnHide() {
+  if (!running || !(dist > 100)) return false;
+  running = false; paused = false;
+  clearDuck();
+  try { finalizeRun(true); }
+  catch (e) { try { $("overlay").hidden = false; } catch (e2) {} setRunningLock(false); }
+  return true;
+}
+function onVisibilityHidden() {
+  if (!document.hidden) return;
+  clearDuck();
+  if (settleOnHide()) return; // 已结算，不再暂停
+  if (running && !paused) togglePause(); // 短局切后台清下蹲源 + 自动暂停
+}
+if (document.addEventListener) document.addEventListener("visibilitychange", onVisibilityHidden);
+addEventListener("visibilitychange", onVisibilityHidden); // 冒泡到 window 的浏览器双注册，settle/pause 均幂等
+addEventListener("pagehide", () => { settleOnHide(); });
 addEventListener("blur", () => { clearDuck(); if (running && !paused) togglePause(); });
-reset(); viewportReady = true; updateHud(); renderUpgrades(); syncToolButtons(); draw(); // 初始化刷 sound/pause 按钮 DOM+aria
+reset(); viewportReady = true; setRunningLock(false); updateHud(); renderUpgrades(); syncToolButtons(); draw(); // 初始化刷 sound/pause 按钮 DOM+aria
 { const sb = $("start-btn"); if (sb) { sb.disabled = false; if (sb.textContent.includes("加载")) sb.textContent = "开始跑！"; } } // 加载态结束
 try {
   if (typeof renderAchievements === "function") renderAchievements(document.getElementById("achievements"));

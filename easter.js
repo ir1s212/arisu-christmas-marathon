@@ -24,6 +24,9 @@
  *    捕获阶段监听先记下这个 ↑、onStart 保留序列前缀，补完后半段即蓄力成功，
  *    光环下一局开局生效；WASD 版（W W S S A D A D B A）未开局可整段输完蓄力。
  *    局内起头的序列则立即生效。蓄力也算发现，不会白输。
+ *    完赛页蓄力（R8）：pendingFinish 时输完 Konami 走蓄力，集成方点「继续
+ *    无尽」调 onResume 即消费蓄力（rainbowT=30 进无尽段生效），不必等下一局；
+ *    不进无尽则蓄力保留，下一局 onStart 照常带进。
  *
  * 3) start() 里 reset() 之后加：        eggs.onStart();
  * 4) jump() 里 player.jumps++ 之后加：  eggs.onJump(player.jumps);
@@ -170,16 +173,17 @@
 
     // ---- 彩蛋 1：Konami 序列 → 彩虹光环 30 秒 ----
     // 蓄力（M10）：序列在未开局时起头（beganIdle）或补完时未开局，都算蓄力——
-    // 方向键版第一个 ↑ 顺带开局、后半段在局内补完，也走蓄力，下一局开局生效，
+    // 方向键版第一个 ↑ 顺带开局、后半段在局内补完，也走蓄力，开跑时生效
+    // （下一局 onStart 或完赛页继续无尽 onResume，R8），
     // 本局不立刻烧掉（rainbowT 不置位，避免蓄力+立即双份）。照常 discover。
     // 局内起头补完：立即生效；局内暂停时触发 rainbowT 置位、update 停摆不衰减。
     function triggerKonami(beganIdle) {
       var pending = !!beganIdle || !runActive;
       if (pending) rainbowPending = true;
       else rainbowT = 30;
-      // 首次发现的 flash 也要带蓄力说明，否则玩家只看到「发现彩蛋」不知道光环在下一局
-      if (!discover("konami", pending ? "彩虹光环（已蓄力，下一局开局生效）" : "彩虹光环")) {
-        flash(pending ? "🌈 彩虹光环已蓄力，下一局开局就生效！" : "🌈 彩虹光环！爱丽丝的力量涌上来了");
+      // 首次发现的 flash 也要带蓄力说明，否则玩家只看到「发现彩蛋」不知道光环何时生效
+      if (!discover("konami", pending ? "彩虹光环（已蓄力，开跑就生效）" : "彩虹光环")) {
+        flash(pending ? "🌈 彩虹光环已蓄力，继续无尽或下一局开局就生效！" : "🌈 彩虹光环！爱丽丝的力量涌上来了");
       }
       [523, 659, 784, 1047].forEach(function (f, i) {
         setTimeout(function () { beep(f, 0.16, "triangle", 0.07); }, i * 110);
@@ -424,33 +428,42 @@
           } finally { ctx.restore(); }
         }
 
-        // 雪人朋友（蹲伏彩蛋触发后本局常驻）：R4-6 挪到玩家身后——原先
-        // 在身前 player.x+58 与地面障碍同 emoji、同高度，余光里就是个
-        // 障碍；身后小一号（36px）跟跑，和驯鹿排成陪跑队。先画雪人，
-        // 驯鹿在更外侧后画（两者同场时驯鹿在前层）。
-        if (snowmanShown) {
-          ctx.save();
-          try {
-            ctx.font = "36px serif";
-            ctx.fillText("⛄", Math.max(4, player.x - 64), GROUND);
-          } finally { ctx.restore(); }
-        }
-
-        // 驯鹿陪跑：跟在玩家身后偏下，跑动起伏 + 鼻子发光。
-        // R4-6：x 按 player.x 收（竖屏 player.x=100 时原 player.x-96=4
-        // 贴左边缘）；-128 在 W900 是 x=2、W560 钳到 2，都不贴死边缘外，
-        // 与雪人（player.x-64）错开一格。
+        // 陪跑队排布（R5-7）：玩家字形占 player.x-26..+26，身后可用宽
+        // 竖屏（player.x=100）只有约 74px、横屏（130）约 104px。旧排布
+        // 驯鹿 max(2, player.x-128) 两种模式都 x=2 贴死左边缘、与雪人
+        // 字形重叠 12px。改按槽位从玩家往左排：雪人贴玩家身后、驯鹿在
+        // 雪人外侧，字形盒互不重叠（留 2px 搭边，emoji 本身有内边距）；
+        // 双人同场竖屏缩号（驯鹿 38/雪人 30）才塞得下，单人保持原号
+        // 且不再贴边（竖屏单驯鹿 x=26、单雪人 x=36；横屏 56/66）。
+        // 半透明绘制：刚越过玩家的障碍从陪跑队后透出来，不被整块盖住。
+        var bothCompanions = snowmanShown && reindeerT > 0;
+        var snowSize = bothCompanions && W <= 560 ? 30 : 36;
+        var deerSize = bothCompanions && W <= 560 ? 38 : 46;
+        var snowX = player.x - 28 - snowSize;
+        var deerX = snowmanShown ? snowX - deerSize + 2 : player.x - 28 - deerSize;
+        if (deerX < 6) deerX = 6; // 极窄兜底：宁可与雪人搭边也不出画
+        // 雪人朋友（蹲伏彩蛋触发后本局常驻）：在玩家身后跟跑（身前会与
+        // 地面障碍同 emoji、同高度，余光里就是个障碍）。先画驯鹿再画
+        // 雪人，雪人在前层。
         if (reindeerT > 0) {
           var rbob = Math.abs(Math.sin(now * 9)) * 9;
-          var deerX = Math.max(2, player.x - 128);
           ctx.save();
           try {
-            ctx.font = "46px serif";
+            ctx.globalAlpha = 0.9;
+            ctx.font = deerSize + "px serif";
             ctx.fillText("🦌", deerX, GROUND - rbob);
             ctx.fillStyle = "rgba(255,70,70,.9)";
             ctx.beginPath();
-            ctx.arc(deerX + 40, GROUND - rbob - 34, 4.5, 0, Math.PI * 2);
+            ctx.arc(deerX + deerSize - 6, GROUND - rbob - deerSize * 0.74, 4.5, 0, Math.PI * 2);
             ctx.fill();
+          } finally { ctx.restore(); }
+        }
+        if (snowmanShown) {
+          ctx.save();
+          try {
+            ctx.globalAlpha = 0.9;
+            ctx.font = snowSize + "px serif";
+            ctx.fillText("⛄", snowX, GROUND);
           } finally { ctx.restore(); }
         }
 
@@ -464,29 +477,45 @@
           } finally { ctx.restore(); }
         });
 
-        // 横幅：淡入淡出 + 轻微缩放感。R4-6：宽按 W 动态——写死 560 在
-        // W560 正好满幅贴边；min(560, W-32) 两侧各留 16，字号随宽等比收。
+        // 横幅：淡入淡出。R5-8 三修：①位置不压 flash——按 app.js flash
+        // 同公式（flashY=max(12,40*ratio)、高 fs+26，ratio=W/cssW）算出
+        // flash 底边，横幅顶在其下 8px 起（竖屏约 y=115，旧 y=78 与
+        // flash 重叠 20 实际px）；cssW 优先 state.cssW，其次量 #game
+        // 画布，最后按模式估（竖屏 378/横屏 670）。②字号按实际像素
+        // 反算：标题目标实际约 20px、副标题约 12.5px（旧副标题竖屏
+        // 实际 10.8px 低于可读线，桌面又涨到 25px+）。③高度随字号收
+        // （竖屏约 79 逻辑px，旧 96 占舞台高 27%）。
         if (banner) {
           var k = Math.min(1, banner.t / 0.35, (banner.dur - banner.t) / 0.5);
-          var bw = Math.min(560, W - 32), bh = banner.sub ? 96 : 68;
-          var titlePx = Math.max(24, Math.round(32 * bw / 560));
-          var subPx = Math.max(14, Math.round(17 * bw / 560));
+          var cssW = Number(state.cssW) > 0 ? Number(state.cssW) : 0;
+          if (!cssW && typeof document !== "undefined" && document.getElementById) {
+            var gameCanvas = document.getElementById("game");
+            if (gameCanvas && gameCanvas.clientWidth > 0) cssW = gameCanvas.clientWidth;
+          }
+          if (!cssW) cssW = W <= 560 ? 378 : 670;
+          var ratio = W / Math.max(320, cssW);
+          var flashFs = Math.min(34, 20 * ratio, Math.max(12, 15 * ratio));
+          var bannerY = Math.max(12, 40 * ratio) + flashFs + 26 + 8;
+          var bw = Math.min(560, W - 32);
+          var titlePx = Math.max(22, Math.min(30, Math.round(20 * ratio)));
+          var subPx = Math.max(15, Math.min(19, Math.round(12.5 * ratio)));
+          var bh = banner.sub ? titlePx + subPx + 30 : titlePx + 28;
           ctx.save();
           try {
             ctx.globalAlpha = Math.max(0, k);
             ctx.fillStyle = "rgba(10,26,18,.72)";
             ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(W / 2 - bw / 2, 78, bw, bh, 18);
-            else ctx.rect(W / 2 - bw / 2, 78, bw, bh);
+            if (ctx.roundRect) ctx.roundRect(W / 2 - bw / 2, bannerY, bw, bh, 18);
+            else ctx.rect(W / 2 - bw / 2, bannerY, bw, bh);
             ctx.fill();
             ctx.strokeStyle = "#ffd94d"; ctx.lineWidth = 3; ctx.stroke();
             ctx.textAlign = "center";
             ctx.fillStyle = "#fff6d8";
             ctx.font = "bold " + titlePx + "px sans-serif";
-            ctx.fillText(banner.text, W / 2, 78 + 44);
+            ctx.fillText(banner.text, W / 2, bannerY + titlePx + 10, bw - 24);
             if (banner.sub) {
               ctx.fillStyle = "#cfe8d4"; ctx.font = subPx + "px sans-serif";
-              ctx.fillText(banner.sub, W / 2, 78 + 74);
+              ctx.fillText(banner.sub, W / 2, bannerY + titlePx + subPx + 20, bw - 24);
             }
           } finally { ctx.restore(); }
         }
@@ -495,7 +524,14 @@
       /* 暂停/恢复时调用（集成方 togglePause 里应转发；清序列缓冲防暂停瞬间补完刷奖。
          没转发时靠 isRunning hook 门控，再没有才靠 update 心跳兜底） */
       onPause: function (v) { pausedNow = v === undefined ? true : !!v; seqBuf = []; seqBeganIdle = false; },
-      onResume: function () { pausedNow = false; lastFrameAt = Date.now(); },
+      /* 恢复/继续无尽时调用（R8）：消费 Konami 蓄力——pendingFinish 时输的
+         Konami 进无尽段立即生效（rainbowT=30），不必等下一局；无蓄力时
+         只是普通恢复。runActive 一并置真（continueEndless 的 onPause(false)
+         不置它，update 同步前 canReward 也应正确）。 */
+      onResume: function () {
+        pausedNow = false; runActive = true; lastFrameAt = Date.now();
+        if (rainbowPending) { rainbowPending = false; rainbowT = 30; }
+      },
 
       /* 结算时调用：完赛且发现过任意彩蛋 → 结算小彩蛋提示 */
       onGameOver: function (d) {
