@@ -28,7 +28,9 @@
       radial-gradient(640px 340px at 50% 6%, rgba(255, 217, 77, .10), transparent 65%),
       radial-gradient(1100px 520px at 50% 112%, rgba(90, 169, 230, .16), transparent 65%),
       linear-gradient(180deg, #081426 0%, #0d2038 42%, #122a47 72%, #0a1a2e 100%);
-    background-attachment: fixed;
+    /* scroll 而非 fixed（V5）：fixed 多层径向渐变在移动 Safari 是滚动掉帧源且表现不一致；
+       星空/雪光伪元素仍是 fixed，氛围不丢 */
+    background-attachment: scroll;
     color: var(--ink);
     min-height: 100vh; min-height: 100dvh;
   }
@@ -190,17 +192,23 @@
   }
   .track-fill {
     position: relative; height: 100%; width: 0; border-radius: 999px;
-    background:
-      linear-gradient(115deg, transparent 32%, rgba(255,255,255,.5) 50%, transparent 68%) 0 0 / 200% 100%,
-      linear-gradient(90deg, #ff8a5a, var(--gold) 55%, var(--mint));
+    /* overflow hidden 裁住下方 ::before 扫光；亮芯 ::after 改到内侧 right:2px 不被裁 */
+    overflow: hidden;
+    background: linear-gradient(90deg, #ff8a5a, var(--gold) 55%, var(--mint));
     box-shadow: 0 0 16px rgba(255, 217, 77, .55), 0 0 30px rgba(168, 230, 176, .35), inset 0 1px 0 rgba(255,255,255,.55);
     transition: width .9s cubic-bezier(.22, .8, .3, 1);
+  }
+  /* 扫光改 ::before 的 transform 平移（V6）：走合成器，不再 background-position 无限 paint */
+  .track-fill::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(115deg, transparent 32%, rgba(255,255,255,.5) 50%, transparent 68%);
+    transform: translateX(-100%);
     animation: track-shine 2.8s linear infinite;
   }
-  @keyframes track-shine { to { background-position: -200% 0, 0 0; } }
+  @keyframes track-shine { to { transform: translateX(100%); } }
   /* 填充前端的亮芯 */
   .track-fill::after {
-    content: ""; position: absolute; right: -3px; top: 50%; width: 12px; height: 12px;
+    content: ""; position: absolute; right: 2px; top: 50%; width: 12px; height: 12px;
     transform: translateY(-50%); border-radius: 50%;
     background: radial-gradient(circle, #ffffff 0 32%, rgba(255,240,190,.85) 55%, transparent 75%);
     box-shadow: 0 0 14px rgba(255, 233, 163, .9);
@@ -247,7 +255,8 @@
       linear-gradient(170deg, rgba(38, 68, 104, .62), rgba(13, 30, 51, .85));
     border: 1px solid rgba(90, 169, 230, .34); border-radius: 18px; padding: 17px 16px 15px;
     box-shadow: inset 0 1px 0 rgba(238,244,251,.16), 0 12px 26px rgba(2,8,18,.45);
-    backdrop-filter: blur(10px) saturate(1.25); -webkit-backdrop-filter: blur(10px) saturate(1.25);
+    /* 不再叠 backdrop-filter（V5）：已嵌在 blur(14px) 的 .card 里，底色本身近不透明，
+       内层再模糊一次视觉无增益、滚动重绘成本翻倍 */
   }
   .upgrade-card::before {
     content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px;
@@ -262,12 +271,17 @@
       radial-gradient(240px 130px at 50% 0%, rgba(255,217,77,.18), transparent 70%),
       linear-gradient(180deg, rgba(238,244,251,.10), transparent 42%),
       linear-gradient(170deg, rgba(52, 72, 44, .55), rgba(24, 38, 30, .88));
+    /* 外发光改为静态中值（V6）：呼吸移到 ::after 的 opacity，不再无限动画 box-shadow 走 paint；
+       卡片 overflow:hidden 会裁伪元素的外阴影，故呼吸层用 inset 内发光 */
+    box-shadow: inset 0 1px 0 rgba(238,244,251,.18), 0 12px 26px rgba(2,8,18,.45), 0 0 19px rgba(255,217,77,.35);
+  }
+  .upgrade-card.affordable::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 0 26px rgba(255,217,77,.42);
+    opacity: .35;
     animation: affordable-glow 2.2s ease-in-out infinite alternate;
   }
-  @keyframes affordable-glow {
-    from { box-shadow: inset 0 1px 0 rgba(238,244,251,.18), 0 12px 26px rgba(2,8,18,.45), 0 0 12px rgba(255,217,77,.22); }
-    to   { box-shadow: inset 0 1px 0 rgba(238,244,251,.18), 0 12px 26px rgba(2,8,18,.45), 0 0 26px rgba(255,217,77,.48); }
-  }
+  @keyframes affordable-glow { from { opacity: .35; } to { opacity: 1; } }
   .upgrade-card .name { font-size: 17px; font-weight: 800; letter-spacing: .3px; }
   .upgrade-card .lv {
     display: inline-block; margin-left: 4px; padding: 1px 9px; border-radius: 999px;
@@ -330,7 +344,12 @@
         max(10px, env(safe-area-inset-left));
     }
     .garland i { width: 9px; height: 9px; }
-    .card { padding: 20px 14px; border-radius: 20px; }
+    /* 小屏滚动重绘降载（V5）：大卡 blur 14→8、footer 8→4，半透明底色仍撑得住玻璃感 */
+    .card {
+      padding: 20px 14px; border-radius: 20px;
+      backdrop-filter: blur(8px) saturate(1.2); -webkit-backdrop-filter: blur(8px) saturate(1.2);
+    }
+    footer { backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
     .stats-row { gap: 8px; }
     .stat { padding: 11px 3px 9px; border-radius: 14px; }
     .stat .k { font-size: 12px; }
@@ -346,8 +365,29 @@
     .upgrade-card .effect { font-size: 13px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .garland i, .card, .track-fill, .upgrade-card.affordable { animation: none; }
+    .garland i, .card, .track-fill::before, .upgrade-card.affordable::after { animation: none; }
     .track-fill, .btn, .top-back a { transition: none; }
+  }
+  /* 渐变字兜底（V10）：不支持 background-clip:text 的老 WebView 里 color:transparent 会让字消失 */
+  @supports not ((background-clip: text) or (-webkit-background-clip: text)) {
+    h1 .accent, .best-num, .stat .v { background: none; color: var(--gold); filter: none; }
+  }
+  /* 强制颜色模式（V10）：背景被剥后渐变字透明消失，回退系统文字色；玻璃/阴影一并关掉省重绘，
+     进度与可负担状态改用系统高亮色 + 边框表达，不只靠底色 */
+  @media (forced-colors: active) {
+    h1 .accent, .best-num, .stat .v {
+      background: none; -webkit-background-clip: initial; background-clip: initial;
+      color: CanvasText; -webkit-text-fill-color: CanvasText; filter: none;
+    }
+    .best-num small { color: CanvasText; -webkit-text-fill-color: CanvasText; }
+    .card, .top-back a, footer { backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .card, .stat, .upgrade-card, .track, .marker .cap, .next-hint, footer, .btn {
+      border: 1px solid CanvasText; box-shadow: none;
+    }
+    .upgrade-card.affordable { border-color: Highlight; }
+    .upgrade-card.affordable::after, .track-fill::before { display: none; }
+    .track-fill { background: Highlight; box-shadow: none; }
+    .marker.done .dot { background: Highlight; border-color: Highlight; box-shadow: none; }
   }
 </style>
 </head>

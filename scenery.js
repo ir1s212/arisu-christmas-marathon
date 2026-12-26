@@ -10,12 +10,27 @@
 //    tSec 为秒数（如 performance.now() / 1000）。stage 可省略，省略时按 dist 推导。
 //
 // 接口：
-//   ArisuScenery.drawBackground(ctx, W, H, GROUND, dist, t, stage)
+//   ArisuScenery.drawBackground(ctx, W, H, GROUND, dist, t, stage[, opts])
 //     天空渐变（按 stage）+ 星星闪烁/流星（夜晚）+ 极光带（极光阶段）+ 月亮光晕
 //     + 黄昏/黎明低空日光 + 远山雪顶（视差 0.1）+ 丘陵（0.18）
-//     + 中景松林剪影两层（0.3 / 0.5，近层含带彩灯的圣诞树）
+//     + 中景松林剪影两层（0.3 / 0.5，基线按深度上抬、均矮于障碍树，无彩灯/礼物/星顶）
 //     + 远处小屋窗光/烟囱炊烟（0.42）+ 近景栅栏/雪堆/路灯（0.8）+ 地平线雾带。
-//   ArisuScenery.drawGround(ctx, W, H, GROUND, dist, t)
+//   ArisuScenery.drawGround(ctx, W, H, GROUND, dist, t[, opts])
+//     opts 可选：布尔值或 { reducedMotion: bool, stage: 阶段 }（drawGround 的 opts 也可直接传
+//     阶段字符串，单独调用时地面配色不必依赖上一次 drawBackground 的强制 stage）。
+//   ArisuScenery.MOON / MOON_X_FROM_RIGHT / MOON_Y / MOON_R / MOON_HIT_R / MOON_MIN_ALPHA
+//     月亮固定坐标单一真相（R6-2）：圆心 (W-MOON_X_FROM_RIGHT, MOON_Y)、不随 dist 漂移/瞬移；
+//     点按判定请用 isMoonTap(W,x,y,dist)（圆形判定 r=MOON_HIT_R，月面 alpha<MOON_MIN_ALPHA 时失效），
+//     不要再在 app/easter 各写一份矩形死区。moonCenter(W) 返回 {x,y,r,hitR}。
+//   ArisuScenery.drawNearLayer(ctx, W, H, GROUND, dist, t, stage[, opts])
+//     单独画近景层（雪堆/低栅栏/路灯，0.8）；drawBackground 传 opts.skipNearLayer=true 时
+//     跳过近景，集成方可在 shake translate 内补画本函数，使路灯本体与 drawGround 的光池同抖对齐（R6-11）。
+//   ArisuScenery.setReducedMotion(bool) / isReducedMotion()
+//     减动效开关：停流星、极光流动/垂帘、星星与彩灯闪烁、路灯闪烁、炊烟与雪粒闪光
+//     （动画时间冻结在静态相位，极光带/彩灯/炊烟保留静态形态，视差滚动不受影响）。
+//     未手动设置时自动跟随系统 prefers-reduced-motion 并监听其变化；手动设置后以手动为准。
+//     drawBackground/drawGround 的 opts.reducedMotion 与 setReducedMotion 等效且会持久生效，
+//     只给背景传 opts 时地面同帧跟随。
 //     雪地渐变（随 dist 变色）+ 雪面高光带 + 地面边缘冰蓝线 + 跑道压痕/脚印（视差 1.0）
 //     + 闪光雪粒 + 冰面斑块 + 路灯光池（与背景路灯对齐，0.8）+ 前景雪堆（1.15）。
 //
@@ -32,6 +47,13 @@
 //   - 性能：所有伪随机位置在加载时用固定种子预计算成小数组；每帧只做平移取模与视口裁剪，
 //     调色板插值写入复用 scratch 对象，不分配大数组、不使用 shadowBlur（光晕走径向渐变）。
 //   - 容错：ctx 缺失 / W、H 非正数直接返回；dist、t 非数字按 0 处理，不产生 NaN 颜色。
+//     W/H/GROUND 有上界 clamp（4096/2048/2048）、dist clamp 到 1e7，巨大有限值也不会让
+//     按 W 步进的循环（栅栏/极光/丘陵）挂死；真实入参只有 560/900，不受影响。
+//   - 性能补充：天空/地面/雾/极光/日月/路灯渐变按量化参数缓存复用（同 ctx、最多 96 条，
+//     换 ctx 自动清空；渐变色量化到 4/255、alpha 量化到 0.01~0.04，肉眼无差）；
+//     星星与闪光雪粒按 alpha 分 16 档批处理为每档一条路径一次 fill；静态表（极光带/
+//     月坑/小屋窗位）为模块级常量，路灯位置回调遍历不建数组；W<900 时星星/雪粒/雪团
+//     数量按 W/900 缩放（W560 约六成），极光/丘陵步长放大。
 (function (global) {
   var PX_PER_M = 14;
 
@@ -60,6 +82,98 @@
     };
   }
 
+  // 入参上界：防 W/H 有限但巨大时按 W 步进的循环挂死（评审第 4 条）
+  var MAX_W = 4096, MAX_H = 2048, MAX_DIST = 1e7;
+
+  // ---------- 月亮固定坐标（R6-2 单一真相，导出供 app/easter 判定共用） ----------
+  // 圆心恒为 (W-70, 56)：不随 dist/world 漂移、无周期瞬移；判定为圆形 r=28
+  // （月面 r19 + 容差），月面 alpha<0.3（黄昏/黎明几乎看不见）时判定失效、不吃跳跃。
+  var MOON_X_FROM_RIGHT = 70, MOON_Y = 56, MOON_R = 19, MOON_HIT_R = 28, MOON_MIN_ALPHA = 0.3;
+  var MOON = { xFromRight: MOON_X_FROM_RIGHT, y: MOON_Y, r: MOON_R, hitR: MOON_HIT_R, minAlpha: MOON_MIN_ALPHA };
+  function moonCenter(W) {
+    var w = Math.min(finiteOr(W, 0), MAX_W);
+    return { x: w - MOON_X_FROM_RIGHT, y: MOON_Y, r: MOON_R, hitR: MOON_HIT_R };
+  }
+
+  // ---------- reducedMotion（减动效） ----------
+  var reducedMotion = false, reducedManual = false;
+  function setReducedMotion(v) {
+    reducedMotion = !!v;
+    reducedManual = true;
+    return reducedMotion;
+  }
+  function isReducedMotion() { return reducedMotion; }
+  // 解析可选 opts（布尔 / 阶段字符串 / {reducedMotion, stage}），返回阶段字符串或 null；
+  // 显式给出的 reducedMotion 持久生效，背景/地面同帧一致。
+  function applyOpts(opts) {
+    if (opts == null) return null;
+    if (typeof opts === "boolean") { setReducedMotion(opts); return null; }
+    if (typeof opts === "string") return opts;
+    if (typeof opts === "object") {
+      if ("reducedMotion" in opts) setReducedMotion(opts.reducedMotion);
+      if (typeof opts.stage === "string") return opts.stage;
+    }
+    return null;
+  }
+  // 未手动设置时跟随系统偏好并监听变化（老浏览器无 matchMedia 时静默跳过）
+  try {
+    if (global && typeof global.matchMedia === "function") {
+      var mq = global.matchMedia("(prefers-reduced-motion: reduce)");
+      if (mq) {
+        reducedMotion = !!mq.matches;
+        var onMqChange = function (e) { if (!reducedManual) reducedMotion = !!e.matches; };
+        if (typeof mq.addEventListener === "function") mq.addEventListener("change", onMqChange);
+        else if (typeof mq.addListener === "function") mq.addListener(onMqChange);
+      }
+    }
+  } catch (e) { /* 忽略：保持默认 false */ }
+
+  // ---------- 渐变缓存 ----------
+  // 键为量化后的几何+颜色+alpha；同 ctx 复用，换 ctx 清空，上限 96 条整表清空防膨胀。
+  // 渐变坐标是使用时的用户空间坐标：路灯光晕建在原点、绘制时 translate 复用；
+  // 日/月光晕按 8px 网格量化中心（软光晕偏移不可见）。无渐变 API 的老 ctx 回退纯色字符串。
+  var gradCache = {}, gradCacheCtx = null, gradCacheCount = 0;
+  function gradGet(ctx, key) {
+    if (ctx !== gradCacheCtx) { gradCache = {}; gradCacheCtx = ctx; gradCacheCount = 0; return null; }
+    return gradCache[key] || null;
+  }
+  function gradPut(key, g) {
+    if (gradCacheCount >= 96) { gradCache = {}; gradCacheCount = 0; }
+    if (!gradCache[key]) gradCacheCount++;
+    gradCache[key] = g;
+    return g;
+  }
+  function makeLinear(ctx, x0, y0, x1, y1, fallback) {
+    return typeof ctx.createLinearGradient === "function"
+      ? ctx.createLinearGradient(x0, y0, x1, y1) : fallback;
+  }
+  function makeRadial(ctx, x0, y0, r0, x1, y1, r1, fallback) {
+    return typeof ctx.createRadialGradient === "function"
+      ? ctx.createRadialGradient(x0, y0, r0, x1, y1, r1) : fallback;
+  }
+  function hasStops(g) { return !!g && typeof g.addColorStop === "function"; }
+  // 渐变色量化到 4/255 步进：dist 缓慢变化时缓存键稳定，色差不可见
+  function qChan(v) { var q = Math.round(v / 4); return q < 0 ? 0 : q > 63 ? 63 : q; }
+  function qRgb(c) {
+    return "rgb(" + qChan(c[0]) * 4 + "," + qChan(c[1]) * 4 + "," + qChan(c[2]) * 4 + ")";
+  }
+  function qColorKey(c) { return (qChan(c[0]) << 12) | (qChan(c[1]) << 6) | qChan(c[2]); }
+
+  // 白色 alpha 字符串缓存（0.01 步进）：星星/雪粒批处理与流星共用，免逐个拼字符串
+  var WHITE_ALPHA = [];
+  for (var wai = 0; wai <= 100; wai++) WHITE_ALPHA.push("rgba(255,255,255," + wai / 100 + ")");
+  function whiteA(a) { return WHITE_ALPHA[Math.round(clamp(a, 0, 1) * 100)]; }
+
+  // 数量按宽度缩放（W560 竖屏降量，评审第 8 条）：W>=900 满额，小屏按比例、下限保底
+  function scaledCount(full, W, min) {
+    var n = Math.round(full * Math.min(1, W / 900));
+    return n < min ? min : n;
+  }
+  // 路灯闪烁（背景灯体与地面光池共用同一公式保证对齐）；reducedMotion 时恒定亮度
+  function lampFlicker(x, t, pal) {
+    return (reducedMotion ? 0.96 : 0.92 + 0.08 * Math.sin(t * 7 + x * 0.05)) * pal.lamp;
+  }
+
   // ---------- 调色板关键帧（距离与 theme.js SKY_KEYS 对齐，天空色与 theme 完全一致） ----------
   // 每帧按 dist 在相邻关键帧间 smooth 插值；stage 强制时取代表距离采样。
   var KEYS = [
@@ -69,35 +183,35 @@
       fence: [76, 52, 50], cabin: [88, 60, 56], cabinRoof: [62, 42, 52], pile: [238, 220, 220],
       gTop: [248, 234, 224], gMid: [234, 216, 218], gBot: [208, 192, 210], edge: [168, 202, 232],
       groove: [150, 140, 178], drift: [226, 208, 218],
-      star: 0.25, moon: 0.35, aurora: 0, lamp: 0.75, mist: 0.16, sun: 1, sunX: 0.8 },
+      star: 0.25, moon: 0.35, aurora: 0, lamp: 0.75, mist: 0.16, sun: 1, sunX: 0.58 },
     { d: 800,  skyTop: [10, 22, 38],    skyMid: [18, 38, 63],    skyBot: [26, 51, 80],
       mtnBack: [32, 50, 74], mtn: [21, 37, 59], snowCap: [206, 226, 246], hill: [24, 42, 62],
       forestFar: [16, 34, 50], forestNear: [10, 26, 38], pineSnow: [150, 182, 216],
       fence: [32, 36, 48], cabin: [40, 38, 50], cabinRoof: [26, 28, 42], pile: [196, 218, 240],
       gTop: [228, 240, 252], gMid: [200, 220, 242], gBot: [166, 194, 226], edge: [120, 186, 240],
       groove: [110, 148, 196], drift: [188, 212, 238],
-      star: 1, moon: 1, aurora: 0, lamp: 1, mist: 0.1, sun: 0, sunX: 0.8 },
+      star: 1, moon: 1, aurora: 0, lamp: 1, mist: 0.1, sun: 0, sunX: 0.54 },
     { d: 1800, skyTop: [6, 18, 34],     skyMid: [10, 34, 52],    skyBot: [16, 58, 64],
       mtnBack: [24, 48, 60], mtn: [17, 37, 51], snowCap: [198, 236, 234], hill: [19, 44, 54],
       forestFar: [12, 36, 44], forestNear: [8, 28, 34], pineSnow: [140, 204, 200],
       fence: [28, 38, 44], cabin: [36, 40, 46], cabinRoof: [24, 32, 38], pile: [190, 230, 228],
       gTop: [224, 244, 242], gMid: [192, 226, 230], gBot: [154, 198, 210], edge: [110, 220, 214],
       groove: [96, 160, 172], drift: [182, 222, 224],
-      star: 1, moon: 0.85, aurora: 1, lamp: 1, mist: 0.12, sun: 0, sunX: 0.8 },
+      star: 1, moon: 0.85, aurora: 1, lamp: 1, mist: 0.12, sun: 0, sunX: 0.5 },
     { d: 3000, skyTop: [24, 34, 72],    skyMid: [64, 62, 102],   skyBot: [128, 94, 108],
       mtnBack: [72, 68, 100], mtn: [50, 52, 82], snowCap: [232, 224, 238], hill: [58, 58, 90],
       forestFar: [42, 50, 74], forestNear: [29, 39, 59], pineSnow: [188, 196, 226],
       fence: [50, 46, 60], cabin: [62, 54, 64], cabinRoof: [44, 40, 56], pile: [222, 222, 238],
       gTop: [234, 232, 242], gMid: [210, 210, 230], gBot: [180, 184, 212], edge: [140, 196, 238],
       groove: [128, 138, 184], drift: [202, 204, 228],
-      star: 0.45, moon: 0.5, aurora: 0.3, lamp: 0.85, mist: 0.18, sun: 0, sunX: 0.25 },
+      star: 0.45, moon: 0.5, aurora: 0.3, lamp: 0.85, mist: 0.18, sun: 0, sunX: 0.48 },
     { d: 4219, skyTop: [52, 84, 140],   skyMid: [176, 112, 104], skyBot: [222, 164, 116],
       mtnBack: [120, 104, 130], mtn: [86, 80, 114], snowCap: [255, 238, 222], hill: [96, 86, 118],
       forestFar: [68, 74, 98], forestNear: [45, 59, 79], pineSnow: [236, 222, 224],
       fence: [82, 64, 64], cabin: [98, 74, 68], cabinRoof: [70, 52, 60], pile: [246, 232, 224],
       gTop: [253, 242, 228], gMid: [242, 224, 210], gBot: [216, 198, 198], edge: [150, 204, 240],
       groove: [168, 152, 168], drift: [236, 220, 210],
-      star: 0, moon: 0.12, aurora: 0, lamp: 0.45, mist: 0.22, sun: 1, sunX: 0.18 },
+      star: 0, moon: 0.12, aurora: 0, lamp: 0.45, mist: 0.22, sun: 1, sunX: 0.46 },
   ];
   var COLOR_FIELDS = ["skyTop", "skyMid", "skyBot", "mtnBack", "mtn", "snowCap", "hill",
     "forestFar", "forestNear", "pineSnow", "fence", "cabin", "cabinRoof", "pile",
@@ -132,6 +246,19 @@
     return out;
   }
 
+  // 月亮点按判定（R6-2）：圆形判定区与绘制圆心同源；给了 dist 时月面太淡（alpha<0.3）不判定。
+  var palMoonTap = null;
+  function isMoonTap(W, x, y, dist) {
+    var w = Math.min(finiteOr(W, 0), MAX_W);
+    if (w <= 0 || !isFinite(Number(x)) || !isFinite(Number(y))) return false;
+    if (dist != null && isFinite(Number(dist))) {
+      if (!palMoonTap) palMoonTap = makeScratch();
+      if (samplePalette(palMoonTap, Number(dist)).moon < MOON_MIN_ALPHA) return false;
+    }
+    var dx = Number(x) - (w - MOON_X_FROM_RIGHT), dy = Number(y) - MOON_Y;
+    return dx * dx + dy * dy <= MOON_HIT_R * MOON_HIT_R;
+  }
+
   // ---------- stage 归一化（中英文兼容） ----------
   var STAGE_ALIAS = {
     "黄昏": "dusk", "dusk": "dusk", "sunset": "dusk", "evening": "dusk",
@@ -156,6 +283,35 @@
 
   // ---------- 预计算布局（固定种子，加载时一次） ----------
   var LIGHT_COLORS = ["#ff5a5a", "#ffd94d", "#5ad2ff", "#7dd8a8", "#ff9ad5", "#ffa94d"];
+  // 静态表（模块级常量，勿逐帧重建）
+  var AURORA_BANDS = [
+    { color: "80,255,170", baseY: 52, amp: 24, speed: 0.32, width: 66, alpha: 0.34 },
+    { color: "60,220,255", baseY: 84, amp: 18, speed: 0.47, width: 46, alpha: 0.26 },
+    { color: "190,120,255", baseY: 34, amp: 14, speed: 0.23, width: 38, alpha: 0.22 },
+  ];
+  var MOON_CRATERS = [[-6, -4, 4.2], [6, 3, 3.2], [-2, 8, 2.6], [9, -7, 2.2]];
+  var CABIN_WINS = [-24, 14];
+
+  // 星星/雪粒批处理 scratch（预分配复用）：按 alpha 分 16 档，每档一条路径一次 fill
+  var BATCH_CAP = 288, batchX = [], batchY = [], batchS = [], batchB = [];
+  function flushBatch(ctx, count) {
+    if (count <= 0) return;
+    var canRect = typeof ctx.rect === "function";
+    for (var b = 1; b <= 16; b++) {
+      var started = false;
+      for (var i = 0; i < count; i++) {
+        if (batchB[i] !== b) continue;
+        if (!canRect) { // 无 rect 的老 ctx：逐个 fillRect，颜色仍按档复用
+          if (!started) { ctx.fillStyle = whiteA(b / 16); started = true; }
+          ctx.fillRect(batchX[i], batchY[i], batchS[i], batchS[i]);
+          continue;
+        }
+        if (!started) { ctx.fillStyle = whiteA(b / 16); ctx.beginPath(); started = true; }
+        ctx.rect(batchX[i], batchY[i], batchS[i], batchS[i]);
+      }
+      if (started && canRect) ctx.fill();
+    }
+  }
 
   var STARS = (function () {
     var r = rng(20261225), arr = [];
@@ -196,8 +352,8 @@
     return arr;
   }
   var FOREST_FAR_TILE = 1200, FOREST_NEAR_TILE = 1200;
-  var FOREST_FAR = makeForest(3401, FOREST_FAR_TILE, 30, 44, 78, 0);
-  var FOREST_NEAR = makeForest(9021, FOREST_NEAR_TILE, 24, 72, 118, 5);
+  var FOREST_FAR = makeForest(3401, FOREST_FAR_TILE, 30, 30, 46, 0); // R6-3 矮于障碍树(59.5)
+  var FOREST_NEAR = makeForest(9021, FOREST_NEAR_TILE, 24, 34, 48, 0); // R6-3 降高+去装饰，不与障碍树抢语言
 
   var CABIN_TILE = 1900;
   var CABINS = [
@@ -236,12 +392,12 @@
   var DRIFTS = (function () {
     var r = rng(1212), arr = [];
     for (var i = 0; i < 9; i++) {
-      arr.push({ x: (i + r() * 0.7) * DRIFT_TILE / 9, w: 120 + r() * 130, h: 13 + r() * 17 });
+      arr.push({ x: (i + r() * 0.7) * DRIFT_TILE / 9, w: 120 + r() * 130, h: 6 + r() * 8 }); // R6-14 前景雪堆降高
     }
     return arr;
   })();
 
-  var LAMP_SPACING = 460, LAMP_OFFSET = 210, FENCE_SPACING = 48;
+  var LAMP_SPACING = 460, LAMP_OFFSET = 210, FENCE_SPACING = 72; // R6-3 栅栏柱距放宽，不比障碍还密
 
   // ---------- 绘图小工具 ----------
   function pathEllipse(ctx, x, y, rx, ry) {
@@ -289,32 +445,37 @@
   // ---------- 各层绘制 ----------
   function drawStars(ctx, W, H, pal, t) {
     if (pal.star <= 0.02) return;
-    for (var i = 0; i < STARS.length; i++) {
+    var count = scaledCount(STARS.length, W, 40), n = 0;
+    for (var i = 0; i < count; i++) {
       var s = STARS[i];
       var tw = 0.55 + 0.45 * Math.sin(t * s.speed + s.phase);
       var a = pal.star * tw;
       if (a <= 0.03) continue;
       var x = s.x * W, y = s.y * H;
       if (s.cross && tw > 0.82) {
-        sparkle(ctx, x, y, s.rad * 4.2, "rgba(255,255,255," + (a * 0.85).toFixed(3) + ")");
+        sparkle(ctx, x, y, s.rad * 4.2, whiteA(a * 0.85));
       } else {
-        // 小星用方点代替圆弧路径（1 次调用 vs 3 次，视觉无差）
-        ctx.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
+        // 小星方点入批：同 alpha 档合并一条路径一次 fill（原逐颗 fillRect+拼色）
         var sz = s.rad * 1.7;
-        ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+        batchX[n] = x - sz / 2; batchY[n] = y - sz / 2; batchS[n] = sz;
+        batchB[n] = clamp(Math.round(a * 16), 1, 16);
+        n++;
       }
     }
-    // 流星：每 11 秒一颗，轨迹由周期序号哈希决定（确定性，不随机跳）
-    if (pal.star > 0.6) {
+    flushBatch(ctx, n);
+    // 流星：每 11 秒一颗，轨迹由周期序号哈希决定（确定性，不随机跳）；reducedMotion 时停
+    if (pal.star > 0.6 && !reducedMotion) {
       var cycle = Math.floor(t / 11), ph = t - cycle * 11;
       if (ph < 0.85) {
         var hsh = Math.sin(cycle * 127.1) * 43758.5453;
         var frac = hsh - Math.floor(hsh);
         var sx = W * (0.15 + frac * 0.65), sy = 26 + frac * 60;
         var k = ph / 0.85, hx = sx + k * 150, hy = sy + k * 62;
-        var grad = ctx.createLinearGradient(hx, hy, hx - 74, hy - 31);
-        grad.addColorStop(0, "rgba(255,255,255," + (0.9 * (1 - k)).toFixed(3) + ")");
-        grad.addColorStop(1, "rgba(255,255,255,0)");
+        var grad = makeLinear(ctx, hx, hy, hx - 74, hy - 31, whiteA(0.5 * (1 - k)));
+        if (hasStops(grad)) {
+          grad.addColorStop(0, whiteA(0.9 * (1 - k)));
+          grad.addColorStop(1, "rgba(255,255,255,0)");
+        }
         ctx.strokeStyle = grad;
         ctx.lineWidth = 2;
         ctx.lineCap = "round";
@@ -328,22 +489,28 @@
 
   function drawAurora(ctx, W, pal, t) {
     if (pal.aurora <= 0.02) return;
-    var bands = [
-      { color: "80,255,170", baseY: 52, amp: 24, speed: 0.32, width: 66, alpha: 0.34 },
-      { color: "60,220,255", baseY: 84, amp: 18, speed: 0.47, width: 46, alpha: 0.26 },
-      { color: "190,120,255", baseY: 34, amp: 14, speed: 0.23, width: 38, alpha: 0.22 },
-    ];
+    var bands = AURORA_BANDS;
+    var step = W < 700 ? 32 : 24; // 竖屏放大步长降量
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (var bi = 0; bi < bands.length; bi++) {
       var band = bands[bi];
-      var grad = ctx.createLinearGradient(0, band.baseY - band.width, 0, band.baseY + band.width * 1.7);
-      grad.addColorStop(0, "rgba(" + band.color + ",0)");
-      grad.addColorStop(0.45, "rgba(" + band.color + "," + (band.alpha * pal.aurora).toFixed(3) + ")");
-      grad.addColorStop(1, "rgba(" + band.color + ",0)");
+      var aq = Math.round(band.alpha * pal.aurora / 0.01);
+      var key = "aurora|" + bi + "|" + aq;
+      var grad = gradGet(ctx, key);
+      if (!grad) {
+        grad = makeLinear(ctx, 0, band.baseY - band.width, 0, band.baseY + band.width * 1.7,
+          "rgba(" + band.color + "," + (aq * 0.01).toFixed(2) + ")");
+        if (hasStops(grad)) {
+          grad.addColorStop(0, "rgba(" + band.color + ",0)");
+          grad.addColorStop(0.45, "rgba(" + band.color + "," + (aq * 0.01).toFixed(3) + ")");
+          grad.addColorStop(1, "rgba(" + band.color + ",0)");
+        }
+        gradPut(key, grad);
+      }
       ctx.fillStyle = grad;
       ctx.beginPath();
-      var step = 24, x, y;
+      var x, y;
       for (x = -step; x <= W + step; x += step) {
         y = band.baseY
           + Math.sin(x / 190 + t * band.speed + bi * 2.1) * band.amp
@@ -358,10 +525,11 @@
       }
       ctx.closePath();
       ctx.fill();
-      // 主带垂帘光线：沿带体竖直细线，亮度随位置起伏
-      if (bi === 0) {
+      // 主带垂帘光线：沿带体竖直细线，亮度随位置起伏；reducedMotion 时停（保留静态带体）
+      if (bi === 0 && !reducedMotion) {
         ctx.lineWidth = 5;
-        for (x = 0; x <= W; x += 30) {
+        var rayStep = W < 700 ? 44 : 30;
+        for (x = 0; x <= W; x += rayStep) {
           var topY = band.baseY
             + Math.sin(x / 190 + t * band.speed) * band.amp
             + Math.sin(x / 67 - t * band.speed * 1.7) * band.amp * 0.35;
@@ -379,45 +547,66 @@
   }
 
   function drawMoonAndSun(ctx, W, GROUND, pal, world, t) {
-    // 黄昏/黎明低空日光：地平线暖色光晕 + 半沉日轮
+    // 黄昏/黎明日光（R6-4）：sunX 全关键帧落在 0.46–0.58W 安全区（避玩家 x≈100 与右侧入场口），
+    // 日轮上抬到 GROUND-110（盘底约 -90，不压飞鸟航道中心 -70），光晕半径 190→95 并降 alpha。
     if (pal.sun > 0.02) {
-      var sunX = pal.sunX * W, sunY = GROUND - 26;
-      var sg = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 190);
-      sg.addColorStop(0, "rgba(255,196,120," + (0.55 * pal.sun).toFixed(3) + ")");
-      sg.addColorStop(0.35, "rgba(255,150,90," + (0.28 * pal.sun).toFixed(3) + ")");
-      sg.addColorStop(1, "rgba(255,140,80,0)");
+      var sunX = clamp(pal.sunX, 0.45, 0.6) * W, sunY = GROUND - 110;
+      var sunQ = Math.round(pal.sun / 0.02), sunA = sunQ * 0.02;
+      var scx = Math.round(sunX / 8) * 8, scy = Math.round(sunY / 8) * 8;
+      var sgKey = "sun|" + scx + "|" + scy + "|" + sunQ;
+      var sg = gradGet(ctx, sgKey);
+      if (!sg) {
+        sg = makeRadial(ctx, scx, scy, 4, scx, scy, 95,
+          "rgba(255,170,100," + (0.2 * sunA).toFixed(3) + ")");
+        if (hasStops(sg)) {
+          sg.addColorStop(0, "rgba(255,196,120," + (0.38 * sunA).toFixed(3) + ")");
+          sg.addColorStop(0.35, "rgba(255,150,90," + (0.18 * sunA).toFixed(3) + ")");
+          sg.addColorStop(1, "rgba(255,140,80,0)");
+        }
+        gradPut(sgKey, sg);
+      }
       ctx.fillStyle = sg;
-      ctx.fillRect(sunX - 190, sunY - 190, 380, 380);
+      ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
       ctx.fillStyle = "rgba(255,224,170," + (0.95 * pal.sun).toFixed(3) + ")";
       ctx.beginPath();
-      ctx.arc(sunX, sunY, 21, 0, Math.PI * 2);
+      ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
       ctx.fill();
     }
-    // 月亮：光晕 + 月面 + 环形山斑点，位置随距离极缓慢漂移（视差约 0.01）
+    // 月亮（R6-2）：固定圆心 (W-MOON_X_FROM_RIGHT, MOON_Y)，不随 world/dist 漂移、无瞬移；
+    // 与导出的判定常量同源（isMoonTap），画在哪判定就在哪。
     if (pal.moon > 0.02) {
-      var mx = W * 0.84 - mod(world * 0.01, 70), my = 56;
-      var mg = ctx.createRadialGradient(mx, my, 8, mx, my, 74);
-      mg.addColorStop(0, "rgba(240,246,255," + (0.5 * pal.moon).toFixed(3) + ")");
-      mg.addColorStop(0.4, "rgba(200,220,255," + (0.18 * pal.moon).toFixed(3) + ")");
-      mg.addColorStop(1, "rgba(200,220,255,0)");
+      var mx = W - MOON_X_FROM_RIGHT, my = MOON_Y;
+      var moonQ = Math.round(pal.moon / 0.02), moonA = moonQ * 0.02;
+      var mcx = Math.round(mx / 8) * 8;
+      var mgKey = "moon|" + mcx + "|" + moonQ;
+      var mg = gradGet(ctx, mgKey);
+      if (!mg) {
+        mg = makeRadial(ctx, mcx, my, 8, mcx, my, 74,
+          "rgba(220,232,255," + (0.25 * moonA).toFixed(3) + ")");
+        if (hasStops(mg)) {
+          mg.addColorStop(0, "rgba(240,246,255," + (0.5 * moonA).toFixed(3) + ")");
+          mg.addColorStop(0.4, "rgba(200,220,255," + (0.18 * moonA).toFixed(3) + ")");
+          mg.addColorStop(1, "rgba(200,220,255,0)");
+        }
+        gradPut(mgKey, mg);
+      }
       ctx.fillStyle = mg;
       ctx.fillRect(mx - 74, my - 74, 148, 148);
       ctx.fillStyle = "rgba(246,249,255," + (0.96 * pal.moon).toFixed(3) + ")";
       ctx.beginPath();
-      ctx.arc(mx, my, 19, 0, Math.PI * 2);
+      ctx.arc(mx, my, MOON_R, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "rgba(196,210,232," + (0.55 * pal.moon).toFixed(3) + ")";
-      var craters = [[-6, -4, 4.2], [6, 3, 3.2], [-2, 8, 2.6], [9, -7, 2.2]];
-      for (var i = 0; i < craters.length; i++) {
+      for (var i = 0; i < MOON_CRATERS.length; i++) {
         ctx.beginPath();
-        ctx.arc(mx + craters[i][0], my + craters[i][1], craters[i][2], 0, Math.PI * 2);
+        ctx.arc(mx + MOON_CRATERS[i][0], my + MOON_CRATERS[i][1], MOON_CRATERS[i][2], 0, Math.PI * 2);
         ctx.fill();
       }
       // 月面边缘柔光
       ctx.strokeStyle = "rgba(255,255,255," + (0.35 * pal.moon).toFixed(3) + ")";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(mx, my, 19.5, 0, Math.PI * 2);
+      ctx.arc(mx, my, MOON_R + 0.5, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
@@ -477,7 +666,7 @@
     ctx.fillStyle = rgba(pal.hill, 0.75);
     ctx.beginPath();
     ctx.moveTo(-20, GROUND + 2);
-    for (var x = -20; x <= W + 20; x += 40) {
+    for (var x = -20; x <= W + 20; x += W < 700 ? 56 : 40) {
       var y = GROUND - 30
         + Math.sin((x + world * 0.18) / 210) * 11
         + Math.sin((x + world * 0.18) / 83 + 1.7) * 4;
@@ -488,7 +677,8 @@
     ctx.fill();
   }
 
-  // 松树：分层枝盘 + 树干；near 层带积雪描边，decorated 带彩灯/树顶星/礼物盒
+  // 松树：分层枝盘 + 树干；near 层带积雪描边。R6-3：背景松一律不带彩灯/树顶星/礼物盒，
+  // 不与障碍圣诞树（彩球+星顶）共用视觉语言；decorated 参数保留兼容但不再绘制装饰。
   function drawPine(ctx, x, baseY, h, w, color, pal, t, phase, detailed, decorated) {
     var trunkH = h * 0.13;
     ctx.fillStyle = "rgba(46,32,28,0.9)";
@@ -521,53 +711,17 @@
       }
       ctx.stroke();
     }
-    if (!decorated) return;
-    // 彩灯：沿枝盘螺旋排布，逐颗错相闪烁
-    var rows = 4, idx = 0;
-    for (var r2 = 0; r2 < rows; r2++) {
-      var ly = baseY - h * (0.86 - r2 * 0.2);
-      var spread = w * (0.16 + r2 * 0.11);
-      var count = 3 + r2;
-      for (var j = 0; j < count; j++, idx++) {
-        var lx = x + (count === 1 ? 0 : -spread + 2 * spread * j / (count - 1))
-          + Math.sin(phase + idx * 2.1) * 2;
-        var tw = 0.55 + 0.45 * Math.sin(t * 3.2 + phase + idx * 1.7);
-        ctx.fillStyle = LIGHT_COLORS[idx % LIGHT_COLORS.length];
-        ctx.globalAlpha = 0.35 + 0.65 * tw;
-        ctx.beginPath();
-        ctx.arc(lx, ly + Math.sin(j * 1.9 + phase) * 2.5, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-        if (tw > 0.72) { // 光晕只在亮相时画，省一半灯光调用
-          ctx.globalAlpha = 0.14 * tw;
-          ctx.beginPath();
-          ctx.arc(lx, ly, 5.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-      }
-    }
-    // 树顶星
-    var starTw = 0.8 + 0.2 * Math.sin(t * 2.4 + phase);
-    sparkle(ctx, x, baseY - h - 4, 7 * starTw, "rgba(255,217,77,0.95)");
-    // 树下礼物盒
-    drawGift(ctx, x - w * 0.3, baseY, 13, "#c93b4a", "#ffd94d");
-    drawGift(ctx, x + w * 0.22, baseY, 10, "#2a9d8f", "#ffffff");
-  }
-  function drawGift(ctx, x, baseY, size, boxColor, ribbonColor) {
-    ctx.fillStyle = boxColor;
-    ctx.fillRect(x, baseY - size, size, size);
-    ctx.fillStyle = ribbonColor;
-    ctx.fillRect(x + size / 2 - 1.2, baseY - size, 2.4, size);
-    ctx.fillRect(x, baseY - size, size, 2.4);
+    void decorated;
   }
 
   function drawForest(ctx, W, GROUND, world, factor, tile, trees, pal, t, detailed) {
     var color = detailed ? pal.forestNear : pal.forestFar;
+    var baseY = GROUND - (detailed ? 6 : 14); // R6-3 基线按深度上抬，不与障碍共用地面线
     eachTile(world, factor, tile, W, 90, function (tileX) {
       for (var i = 0; i < trees.length; i++) {
         var tr = trees[i], x = tileX + tr.x;
         if (x < -70 || x > W + 70) continue;
-        drawPine(ctx, x, GROUND + 2, tr.h, tr.w, color, pal, t, tr.phase, detailed, tr.decorated);
+        drawPine(ctx, x, baseY, tr.h, tr.w, color, pal, t, tr.phase, detailed, tr.decorated);
       }
     });
   }
@@ -582,12 +736,12 @@
     ctx.fillRect(-wallW / 2, -wallH, wallW, wallH);
     ctx.strokeStyle = "rgba(0,0,0,0.18)";
     ctx.lineWidth = 1;
+    ctx.beginPath(); // 原木横纹合并一条路径一次描边
     for (var ly = -wallH + 8; ly < -4; ly += 8) {
-      ctx.beginPath();
       ctx.moveTo(-wallW / 2, ly);
       ctx.lineTo(wallW / 2, ly);
-      ctx.stroke();
     }
+    ctx.stroke();
     // 屋顶 + 积雪
     ctx.fillStyle = rgb(pal.cabinRoof);
     ctx.beginPath();
@@ -619,9 +773,8 @@
     }
     // 窗光（双窗，火光微闪）+ 窗框十字
     var flicker = 0.86 + 0.14 * Math.sin(t * 2.3 + phase * 3);
-    var wins = [-24, 14];
-    for (var wi = 0; wi < wins.length; wi++) {
-      var wx = wins[wi], wy = -wallH + 12, ww = 15, wh = 16;
+    for (var wi = 0; wi < CABIN_WINS.length; wi++) {
+      var wx = CABIN_WINS[wi], wy = -wallH + 12, ww = 15, wh = 16;
       fillEllipse(ctx, wx + ww / 2, wy + wh / 2, 20, 16,
         "rgba(255,190,110," + (0.16 * flicker * pal.lamp).toFixed(3) + ")");
       ctx.fillStyle = "rgba(255,214,138," + (0.95 * flicker).toFixed(3) + ")";
@@ -666,7 +819,7 @@
       for (var i = 0; i < CABINS.length; i++) {
         var c = CABINS[i], x = tileX + c.x;
         if (x < -90 || x > W + 90) continue;
-        drawCabin(ctx, x, GROUND + 2, c.s, c.flip, pal, t, c.phase);
+        drawCabin(ctx, x, GROUND - 10, c.s, c.flip, pal, t, c.phase); // R6-3 小屋基线上抬
       }
     });
   }
@@ -674,33 +827,53 @@
   function drawMist(ctx, W, GROUND, pal, topOffset, alphaScale) {
     var a = pal.mist * alphaScale;
     if (a <= 0.01) return;
-    var g = ctx.createLinearGradient(0, GROUND - topOffset, 0, GROUND + 2);
-    g.addColorStop(0, "rgba(240,246,255,0)");
-    g.addColorStop(0.75, "rgba(240,246,255," + a.toFixed(3) + ")");
-    g.addColorStop(1, "rgba(240,246,255,0)");
+    var aq = Math.round(a / 0.01);
+    var key = "mist|" + topOffset + "|" + Math.round(GROUND) + "|" + aq;
+    var g = gradGet(ctx, key);
+    if (!g) {
+      g = makeLinear(ctx, 0, GROUND - topOffset, 0, GROUND + 2,
+        "rgba(240,246,255," + (aq * 0.005).toFixed(3) + ")");
+      if (hasStops(g)) {
+        g.addColorStop(0, "rgba(240,246,255,0)");
+        g.addColorStop(0.75, "rgba(240,246,255," + (aq * 0.01).toFixed(3) + ")");
+        g.addColorStop(1, "rgba(240,246,255,0)");
+      }
+      gradPut(key, g);
+    }
     ctx.fillStyle = g;
     ctx.fillRect(0, GROUND - topOffset, W, topOffset + 2);
   }
 
-  function lampXs(world, W) {
-    // 返回视口内路灯 x 列表（背景灯体与地面光池共用同一公式，保证对齐）
+  // 遍历视口内路灯 x（背景灯体与地面光池共用同一公式，保证对齐；回调式免建数组）
+  function forEachLamp(world, W, fn) {
     var first = LAMP_OFFSET - mod(world * 0.8, LAMP_SPACING) - LAMP_SPACING;
-    var arr = [];
-    for (var x = first; x < W + LAMP_SPACING; x += LAMP_SPACING) arr.push(x);
-    return arr;
+    for (var x = first; x < W + LAMP_SPACING; x += LAMP_SPACING) fn(x);
   }
 
   function drawLamp(ctx, x, GROUND, pal, t) {
     var h = 88, topY = GROUND - h;
-    var flicker = (0.92 + 0.08 * Math.sin(t * 7 + x * 0.05)) * pal.lamp;
-    // 光晕（先画，压在雾与林上、灯体之下）
+    var flicker = lampFlicker(x, t, pal);
+    // 光晕（先画，压在雾与林上、灯体之下）：渐变在原点建一次缓存，translate 到灯位复用，
+    // flicker 量化到 0.04 步进作键，多盏灯/多帧共用同一渐变对象
     if (flicker > 0.03) {
-      var g = ctx.createRadialGradient(x, topY + 12, 3, x, topY + 12, 52);
-      g.addColorStop(0, "rgba(255,205,130," + (0.5 * flicker).toFixed(3) + ")");
-      g.addColorStop(0.45, "rgba(255,180,100," + (0.18 * flicker).toFixed(3) + ")");
-      g.addColorStop(1, "rgba(255,180,100,0)");
+      var fq = Math.round(flicker / 0.04), fa = fq * 0.04;
+      var gKey = "lamp|" + fq;
+      var g = gradGet(ctx, gKey);
+      if (!g) {
+        g = makeRadial(ctx, 0, 16, 3, 0, 16, 52, // R6-11 光晕心=灯笼玻璃心(topY+16)
+          "rgba(255,190,110," + (0.25 * fa).toFixed(3) + ")");
+        if (hasStops(g)) {
+          g.addColorStop(0, "rgba(255,205,130," + (0.5 * fa).toFixed(3) + ")");
+          g.addColorStop(0.45, "rgba(255,180,100," + (0.18 * fa).toFixed(3) + ")");
+          g.addColorStop(1, "rgba(255,180,100,0)");
+        }
+        gradPut(gKey, g);
+      }
+      ctx.save();
+      ctx.translate(x, topY);
       ctx.fillStyle = g;
-      ctx.fillRect(x - 52, topY - 40, 104, 104);
+      ctx.fillRect(-52, -40, 104, 104);
+      ctx.restore();
     }
     // 灯杆 + 底座 + 横档
     ctx.fillStyle = "rgba(24,28,38,0.95)";
@@ -771,49 +944,52 @@
         ctx.stroke();
       }
     });
-    // 栅栏：双横梁 + 立柱（柱顶积雪），低矮不挡实体判定视线
-    var fenceColor = rgb(pal.fence);
+    // 栅栏（R6-3）：降高+降对比退到背景——横梁 GROUND-10/-4.5、柱顶 -14（原 -23/-12/-31
+    // 横穿玩家裙摆与腿、障碍下三分之一）；alpha 0.55 不与实体同档。玩家脚/裙摆(-14.8)之上无横梁。
+    var fenceColor = rgba(pal.fence, 0.55);
     ctx.fillStyle = fenceColor;
-    ctx.fillRect(-10, GROUND - 23, W + 20, 4);
-    ctx.fillRect(-10, GROUND - 12, W + 20, 4);
-    ctx.fillStyle = "rgba(255,255,255,0.5)";
-    ctx.fillRect(-10, GROUND - 24.5, W + 20, 1.8);
+    ctx.fillRect(-10, GROUND - 10, W + 20, 3);
+    ctx.fillRect(-10, GROUND - 4.5, W + 20, 3);
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    ctx.fillRect(-10, GROUND - 11.2, W + 20, 1.4);
     var firstPost = -mod(world * 0.8, FENCE_SPACING) - FENCE_SPACING;
     // 立柱与柱顶积雪各合并一条路径一次填充
     ctx.fillStyle = fenceColor;
     ctx.beginPath();
     for (var x = firstPost; x < W + FENCE_SPACING; x += FENCE_SPACING) {
       ctx.moveTo(x - 3.2, GROUND);
-      ctx.lineTo(x - 3.2, GROUND - 27);
-      ctx.lineTo(x, GROUND - 31);
-      ctx.lineTo(x + 3.2, GROUND - 27);
+      ctx.lineTo(x - 3.2, GROUND - 11);
+      ctx.lineTo(x, GROUND - 14);
+      ctx.lineTo(x + 3.2, GROUND - 11);
       ctx.lineTo(x + 3.2, GROUND);
       ctx.closePath();
     }
     ctx.fill();
-    ctx.fillStyle = rgba(pal.snowCap, 0.95);
+    ctx.fillStyle = rgba(pal.snowCap, 0.7);
     ctx.beginPath();
     for (var x2 = firstPost; x2 < W + FENCE_SPACING; x2 += FENCE_SPACING) {
-      ctx.moveTo(x2 - 4, GROUND - 26.5);
-      ctx.lineTo(x2, GROUND - 31.5);
-      ctx.lineTo(x2 + 4, GROUND - 26.5);
-      ctx.quadraticCurveTo(x2, GROUND - 24.5, x2 - 4, GROUND - 26.5);
+      ctx.moveTo(x2 - 4, GROUND - 10.5);
+      ctx.lineTo(x2, GROUND - 14.5);
+      ctx.lineTo(x2 + 4, GROUND - 10.5);
+      ctx.quadraticCurveTo(x2, GROUND - 8.8, x2 - 4, GROUND - 10.5);
       ctx.closePath();
     }
     ctx.fill();
     // 路灯（最前层）
-    var xs = lampXs(world, W);
-    for (var li = 0; li < xs.length; li++) {
-      if (xs[li] > -70 && xs[li] < W + 70) drawLamp(ctx, xs[li], GROUND, pal, t);
-    }
+    forEachLamp(world, W, function (x) {
+      if (x > -70 && x < W + 70) drawLamp(ctx, x, GROUND, pal, t);
+    });
   }
 
   // ---------- 公开接口 ----------
-  function drawBackground(ctx, W, H, GROUND, dist, t, stage) {
-    var w = finiteOr(W, 0), h = finiteOr(H, 0), ground = finiteOr(GROUND, 0);
+  function drawBackground(ctx, W, H, GROUND, dist, t, stage, opts) {
+    applyOpts(opts);
+    var w = Math.min(finiteOr(W, 0), MAX_W), h = Math.min(finiteOr(H, 0), MAX_H);
+    var ground = Math.min(finiteOr(GROUND, 0), MAX_H);
     if (!ctx || w <= 0 || h <= 0 || ground <= 0) return;
-    var d = Math.max(0, finiteOr(dist, 0));
-    var time = mod(finiteOr(t, 0), 3600);
+    var d = clamp(finiteOr(dist, 0), 0, MAX_DIST);
+    // reducedMotion：动画时间冻结在静态相位（闪烁/流动/炊烟静止，视差仍随 dist 滚动）
+    var time = reducedMotion ? 0 : mod(finiteOr(t, 0), 3600);
     var world = d * PX_PER_M;
 
     var wanted = normalizeStage(stage);
@@ -828,11 +1004,19 @@
     }
 
     ctx.save();
-    // 天空
-    var sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, rgb(pal.skyTop));
-    sky.addColorStop(0.55, rgb(pal.skyMid));
-    sky.addColorStop(1, rgb(pal.skyBot));
+    // 天空（渐变缓存：键含高度与量化色，dist 缓慢变色时多帧命中）
+    var skyKey = "sky|" + h + "|" + qColorKey(pal.skyTop) + "|" + qColorKey(pal.skyMid)
+      + "|" + qColorKey(pal.skyBot);
+    var sky = gradGet(ctx, skyKey);
+    if (!sky) {
+      sky = makeLinear(ctx, 0, 0, 0, h, qRgb(pal.skyMid));
+      if (hasStops(sky)) {
+        sky.addColorStop(0, qRgb(pal.skyTop));
+        sky.addColorStop(0.55, qRgb(pal.skyMid));
+        sky.addColorStop(1, qRgb(pal.skyBot));
+      }
+      gradPut(skyKey, sky);
+    }
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
@@ -849,50 +1033,66 @@
     drawMist(ctx, w, ground, pal, 78, 0.65);
     drawForest(ctx, w, ground, world, 0.5, FOREST_NEAR_TILE, FOREST_NEAR, pal, time, true);
     drawMist(ctx, w, ground, pal, 44, 1);
-    // 近景（0.8）：雪堆 / 栅栏 / 路灯
-    drawNearLayer(ctx, w, ground, world, pal, time);
+    // 近景（0.8）：雪堆 / 栅栏 / 路灯。opts.skipNearLayer 时跳过，集成方在 shake 内
+    // 补画公开 drawNearLayer，使灯体与地面光池同抖对齐（R6-11）。
+    var skipNear = !!(opts && typeof opts === "object" && (opts.skipNearLayer || opts.nearLayer === false));
+    if (!skipNear) drawNearLayer(ctx, w, ground, world, pal, time);
     ctx.restore();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
   }
 
-  function drawGround(ctx, W, H, GROUND, dist, t) {
-    var w = finiteOr(W, 0), h = finiteOr(H, 0), ground = finiteOr(GROUND, 0);
+  function drawGround(ctx, W, H, GROUND, dist, t, opts) {
+    var optStage = normalizeStage(applyOpts(opts));
+    var w = Math.min(finiteOr(W, 0), MAX_W), h = Math.min(finiteOr(H, 0), MAX_H);
+    var ground = Math.min(finiteOr(GROUND, 0), MAX_H);
     if (!ctx || w <= 0 || h <= 0 || ground <= 0 || ground >= h) return;
-    var d = Math.max(0, finiteOr(dist, 0));
-    var time = mod(finiteOr(t, 0), 3600);
+    var d = clamp(finiteOr(dist, 0), 0, MAX_DIST);
+    var time = reducedMotion ? 0 : mod(finiteOr(t, 0), 3600);
     var world = d * PX_PER_M;
     var depth = h - ground;
+    // opts.stage 显式指定时以它为准（单独调 drawGround 不必依赖背景的强制 stage 记录）
+    if (optStage) forcedStage = optStage !== stageFromDist(d) ? optStage : null;
     var pal = forcedStage
       ? samplePalette(palGround, STAGE_SAMPLE_DIST[forcedStage])
       : samplePalette(palGround, d);
 
     ctx.save();
-    // 雪地基底渐变
-    var g = ctx.createLinearGradient(0, ground, 0, h);
-    g.addColorStop(0, rgb(pal.gTop));
-    g.addColorStop(0.45, rgb(pal.gMid));
-    g.addColorStop(1, rgb(pal.gBot));
+    // 雪地基底渐变（缓存，键含几何与量化色）
+    var gKey = "ground|" + Math.round(ground) + "|" + Math.round(h) + "|"
+      + qColorKey(pal.gTop) + "|" + qColorKey(pal.gMid) + "|" + qColorKey(pal.gBot);
+    var g = gradGet(ctx, gKey);
+    if (!g) {
+      g = makeLinear(ctx, 0, ground, 0, h, qRgb(pal.gMid));
+      if (hasStops(g)) {
+        g.addColorStop(0, qRgb(pal.gTop));
+        g.addColorStop(0.45, qRgb(pal.gMid));
+        g.addColorStop(1, qRgb(pal.gBot));
+      }
+      gradPut(gKey, g);
+    }
     ctx.fillStyle = g;
     ctx.fillRect(-20, ground, w + 40, depth + 20);
 
-    // 路灯光池（与背景路灯同公式对齐，0.8）
+    // 路灯光池（R6-11 与背景路灯对齐，0.8）：与灯体共用 forEachLamp 同一 x 公式与
+    // lampFlicker 同一闪烁相位；内外两圈同心、正落在灯杆底座正下方（lx, ground+poolY）。
+    // 震屏时须与灯体同抖：集成方用 drawBackground(opts.skipNearLayer)+shake 内 drawNearLayer。
     if (pal.lamp > 0.03) {
-      var xs = lampXs(world, w);
-      for (var li = 0; li < xs.length; li++) {
-        var lx = xs[li];
-        if (lx < -80 || lx > w + 80) continue;
-        var flicker = (0.92 + 0.08 * Math.sin(time * 7 + lx * 0.05)) * pal.lamp;
-        fillEllipse(ctx, lx, ground + depth * 0.1, 58, Math.max(7, depth * 0.11),
+      var poolY = ground + Math.min(12, depth * 0.1);
+      forEachLamp(world, w, function (lx) {
+        if (lx < -80 || lx > w + 80) return;
+        var flicker = lampFlicker(lx, time, pal);
+        fillEllipse(ctx, lx, poolY, 58, Math.max(7, depth * 0.11),
           "rgba(255,196,120," + (0.2 * flicker).toFixed(3) + ")");
-        fillEllipse(ctx, lx, ground + depth * 0.09, 32, Math.max(4.5, depth * 0.07),
+        fillEllipse(ctx, lx, poolY, 32, Math.max(4.5, depth * 0.07),
           "rgba(255,214,150," + (0.2 * flicker).toFixed(3) + ")");
-      }
+      });
     }
 
-    // 冰面斑块 / 雪团质感（1.0）
+    // 冰面斑块 / 雪团质感（1.0，小屏降量）
+    var clumpCount = scaledCount(CLUMPS.length, w, 16);
     eachTile(world, 1, CLUMP_TILE, w, 60, function (tileX) {
-      for (var i = 0; i < CLUMPS.length; i++) {
+      for (var i = 0; i < clumpCount; i++) {
         var c = CLUMPS[i], x = tileX + c.x;
         if (x < -50 || x > w + 50) continue;
         var y = ground + 6 + c.fy * (depth - 12);
@@ -902,32 +1102,33 @@
       }
     });
 
-    // 跑道压痕：双槽线 + 移动虚线段 + 交替脚印（1.0，与实体同速）
-    var laneY = ground + depth * 0.42;
+    // 跑道压痕（R6-14 贴脚）：槽线 ground+6/+18、脚印 laneY=ground+12 交替 ±3.5、
+    // 虚线走 laneY 中线——原 +30/+54/+42 在脚下 42px 像别人的脚印。depth 很浅时等比收缩。
+    var laneK = clamp(depth / 100, 0.35, 1);
+    var laneY = ground + 12 * laneK;
     ctx.strokeStyle = rgba(pal.groove, 0.32);
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
-    var grooveYs = [ground + depth * 0.3, ground + depth * 0.54];
-    for (var gi = 0; gi < grooveYs.length; gi++) {
-      ctx.beginPath();
-      ctx.moveTo(-10, grooveYs[gi]);
-      ctx.lineTo(w + 10, grooveYs[gi]);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = rgba(pal.groove, 0.4);
-    ctx.lineWidth = 4;
+    ctx.beginPath(); // 双槽线合并一条路径一次描边
+    ctx.moveTo(-10, ground + 6 * laneK);
+    ctx.lineTo(w + 10, ground + 6 * laneK);
+    ctx.moveTo(-10, ground + 18 * laneK);
+    ctx.lineTo(w + 10, ground + 18 * laneK);
+    ctx.stroke();
+    ctx.strokeStyle = rgba(pal.groove, 0.3);
+    ctx.lineWidth = 3;
     var dashFirst = -mod(world, 76) - 76;
+    ctx.beginPath(); // 全部虚线段合并一条路径一次描边
     for (var dx = dashFirst; dx < w + 76; dx += 76) {
-      ctx.beginPath();
-      ctx.moveTo(dx, laneY + depth * 0.16);
-      ctx.lineTo(dx + 36, laneY + depth * 0.16);
-      ctx.stroke();
+      ctx.moveTo(dx, laneY);
+      ctx.lineTo(dx + 36, laneY);
     }
+    ctx.stroke();
     var stepFirst = -mod(world, 58) - 58;
     var stepIndex = Math.floor(world / 58);
     for (var sx = stepFirst, si = 0; sx < w + 58; sx += 58, si++) {
       var leftFoot = (stepIndex + si) % 2 === 0;
-      var fy = laneY + (leftFoot ? -depth * 0.07 : depth * 0.07);
+      var fy = laneY + (leftFoot ? -3.5 : 3.5) * laneK;
       ctx.save();
       ctx.translate(sx, fy);
       ctx.rotate(leftFoot ? -0.14 : 0.14);
@@ -936,16 +1137,24 @@
       ctx.restore();
     }
 
-    // 雪面高光带（地面上沿向下渐隐）
-    var hl = ctx.createLinearGradient(0, ground, 0, ground + depth * 0.26);
-    hl.addColorStop(0, "rgba(255,255,255,0.55)");
-    hl.addColorStop(1, "rgba(255,255,255,0)");
+    // 雪面高光带（地面上沿向下渐隐；几何不变时渐变恒定，缓存命中率最高）
+    var hlKey = "hl|" + Math.round(ground) + "|" + Math.round(depth * 4);
+    var hl = gradGet(ctx, hlKey);
+    if (!hl) {
+      hl = makeLinear(ctx, 0, ground, 0, ground + depth * 0.26, "rgba(255,255,255,0.28)");
+      if (hasStops(hl)) {
+        hl.addColorStop(0, "rgba(255,255,255,0.55)");
+        hl.addColorStop(1, "rgba(255,255,255,0)");
+      }
+      gradPut(hlKey, hl);
+    }
     ctx.fillStyle = hl;
     ctx.fillRect(-20, ground, w + 40, depth * 0.26);
 
-    // 闪光雪粒（1.0，近大远小，闪烁错相）
+    // 闪光雪粒（1.0，近大远小，闪烁错相；小屏降量，方点按 alpha 档批处理）
+    var sparkCount = scaledCount(SPARKLES.length, w, 32), batchN = 0;
     eachTile(world, 1, SPARKLE_TILE, w, 20, function (tileX) {
-      for (var i = 0; i < SPARKLES.length; i++) {
+      for (var i = 0; i < sparkCount; i++) {
         var s = SPARKLES[i], x = tileX + s.x;
         if (x < -8 || x > w + 8) continue;
         var tw = Math.sin(time * 3.1 + s.phase);
@@ -954,13 +1163,16 @@
         var y = ground + 5 + s.fy * (depth - 10);
         var r = 0.8 + s.fy * 1.5;
         if (s.cross && tw > 0.88) {
-          sparkle(ctx, x, y, r * 3.4, "rgba(255,255,255," + a.toFixed(3) + ")");
+          sparkle(ctx, x, y, r * 3.4, whiteA(a));
         } else {
-          ctx.fillStyle = "rgba(255,255,255," + a.toFixed(3) + ")";
-          ctx.fillRect(x - r / 2, y - r / 2, r, r);
+          if (batchN >= BATCH_CAP) { flushBatch(ctx, batchN); batchN = 0; }
+          batchX[batchN] = x - r / 2; batchY[batchN] = y - r / 2; batchS[batchN] = r;
+          batchB[batchN] = clamp(Math.round(a * 16), 1, 16);
+          batchN++;
         }
       }
     });
+    flushBatch(ctx, batchN);
 
     // 前景雪堆（1.15，比世界略快，压在画面最下沿营造前景）
     eachTile(world, 1.15, DRIFT_TILE, w, 160, function (tileX) {
@@ -994,7 +1206,45 @@
     ctx.globalCompositeOperation = "source-over";
   }
 
-  var api = { drawBackground: drawBackground, drawGround: drawGround };
+  // 公开近景层（R6-11）：与 drawBackground 内部近景同一绘制；集成方 shake 流程：
+  // drawBackground(..., {skipNearLayer:true}) → ctx.translate(shake) → drawNearLayer(...) → drawGround(...)
+  var palNear = makeScratch();
+  function drawNearLayerPublic(ctx, W, H, GROUND, dist, t, stage, opts) {
+    applyOpts(opts);
+    var w = Math.min(finiteOr(W, 0), MAX_W), h = Math.min(finiteOr(H, 0), MAX_H);
+    var ground = Math.min(finiteOr(GROUND, 0), MAX_H);
+    if (!ctx || w <= 0 || h <= 0 || ground <= 0) return;
+    var d = clamp(finiteOr(dist, 0), 0, MAX_DIST);
+    var time = reducedMotion ? 0 : mod(finiteOr(t, 0), 3600);
+    var wanted = normalizeStage(stage);
+    var pal = (wanted && wanted !== stageFromDist(d))
+      ? samplePalette(palNear, STAGE_SAMPLE_DIST[wanted])
+      : samplePalette(palNear, d);
+    ctx.save();
+    drawNearLayer(ctx, w, ground, d * PX_PER_M, pal, time);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  var api = {
+    drawBackground: drawBackground,
+    drawGround: drawGround,
+    drawNearLayer: drawNearLayerPublic,
+    setReducedMotion: setReducedMotion,
+    isReducedMotion: isReducedMotion,
+    // R6-2 月亮判定单一真相（app/easter 勿再写死矩形死区）
+    MOON: MOON,
+    MOON_X_FROM_RIGHT: MOON_X_FROM_RIGHT,
+    MOON_Y: MOON_Y,
+    MOON_R: MOON_R,
+    MOON_HIT_R: MOON_HIT_R,
+    MOON_MIN_ALPHA: MOON_MIN_ALPHA,
+    moonCenter: moonCenter,
+    isMoonTap: isMoonTap,
+    // R6-11 路灯几何（灯体/光池共用，集成方对齐校验用）
+    LAMP: { spacing: LAMP_SPACING, offset: LAMP_OFFSET, parallax: 0.8, poolRx: 58 },
+  };
   global.ArisuScenery = api;
 
   // node 测试用（浏览器里无 module，自动跳过）

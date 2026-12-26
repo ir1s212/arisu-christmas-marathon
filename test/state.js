@@ -20,9 +20,14 @@ function boot(storage, opts) {
     (p === "createLinearGradient" || p === "createRadialGradient") ? () => ({ addColorStop() {} }) :
     p === "measureText" ? (s) => ({ width: String(s).length * 20 }) : () => {},
     set: (t, p, v) => { t[p] = v; return true; } });
-  const g = { window: null, devicePixelRatio: 2, document: null, localStorage: null,
-    // opts.portrait: 窄竖屏媒体查询命中（W560）；其余（含 reduced-motion）不命中
-    matchMedia: (q) => ({ matches: !!(opts.portrait && String(q).includes("portrait")) }),
+  // opts.reduced: prefers-reduced-motion 命中；mq 对象共享且可派发 change（S2 实时接线）
+  const reducedMq = { matches: !!opts.reduced, _l: [],
+    addEventListener(t, f) { if (t === "change") this._l.push(f); },
+    addListener(f) { this._l.push(f); } };
+  const g = { window: null, devicePixelRatio: 2, document: null, localStorage: null, _reducedMq: reducedMq,
+    // opts.portrait: 窄竖屏媒体查询命中（W560）
+    matchMedia: (q) => String(q).includes("reduced-motion") ? reducedMq
+      : ({ matches: !!(opts.portrait && String(q).includes("portrait")) }),
     // Q11：window handler 数组 + capture 标记，派发按浏览器顺序（capture 先、bubble 后），
     // 不再单槽覆盖——app keydown 与 easter capture keydown 必须两个都真跑到
     addEventListener(t, f, capture) { ((g._winH = g._winH || {})[t] = g._winH[t] || []).push({ f, capture: !!capture }); },
@@ -171,9 +176,16 @@ fire(g, "game", "pointerdown", { isPrimary: true, button: 2, pointerId: 1, clien
 assert(g.eval("player.jumps") === 0, "right click no jump");
 fire(g, "game", "pointerdown", { isPrimary: false, button: 0, pointerId: 2, clientX: 100, clientY: 100 });
 assert(g.eval("player.jumps") === 0, "second finger no jump");
-fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 341, clientY: 10 });
+// R6-2 月亮固定圆心逻辑 (W-70,56)=(830,56)，画布 rect 370x148/W900
+// 换算 client (341,23)；判定圆 r28 外的 (341,10)->逻辑 (829,24) 距圆心
+// 32px，不再吃跳跃，点那里正常起跳
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 341, clientY: 23 });
 assert(g.eval("player.jumps") === 0, "moon tap no jump");
 fire(g, "game", "pointerup", { pointerId: 1 });
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 341, clientY: 10 });
+assert(g.eval("player.jumps") === 1, "R6-2: old moon dead zone tap jumps");
+fire(g, "game", "pointerup", { pointerId: 1 });
+g.eval("player.jumps = 0; player.vy = 0; player.y = GROUND;");
 fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 100, clientY: 60 });
 assert(g.eval("player.jumps") === 1, "tap jumps immediately");
 fire(g, "game", "pointermove", { pointerId: 1, clientX: 102, clientY: 95 });
@@ -578,7 +590,9 @@ assert(g.els["up-speed"].innerHTML.includes("性价比") && g.els["up-speed"].in
 g.eval("start(); runTime = 100; coins = 0; dist = 4218.9; speed = 720; stamina = 80; update(0.05);");
 assert(g.els["overlay-text"].innerHTML.includes("用时奖励 11"), "V4: finish settlement includes time bonus: " + g.els["overlay-text"].innerHTML);
 
-// V10 局中关页面落账：pagehide/visibilitychange 且 dist>100 结算，短局只暂停
+// V10/S5/W1 切后台口径（README「切到后台会自动暂停，回来点继续」）：
+// visibilitychange 只自动暂停绝不结算（长局/暂停局都保命），真关页面
+// pagehide 才结算，且只结 running 未暂停的局
 g = boot({}); g.eval("start(); dist = 500; coins = 10;");
 fireWindow(g, "pagehide", {});
 assert(g.eval("running") === false && g.eval("save.points") > 0, "V10: pagehide settles run over 100m");
@@ -589,7 +603,21 @@ assert(g.eval("save.points") === ptsHide, "V10: double pagehide does not double-
 g = boot({}); g.eval("start(); dist = 500; coins = 10;");
 g.document.hidden = true;
 fireWindow(g, "visibilitychange", {});
-assert(g.eval("running") === false && g.eval("save.points") > 0 && g.els["overlay"].hidden === false, "V10: visibility hidden settles + shows overlay");
+assert(g.eval("running") === true && g.eval("paused") === true && g.eval("save.points") === 0,
+  "W1: visibility hidden auto-pauses long run, does not settle");
+g.document.hidden = false;
+g.eval("togglePause();"); // 回来点继续
+assert(g.eval("running") === true && g.eval("paused") === false, "W1: resume after background pause");
+fireWindow(g, "pagehide", {});
+assert(g.eval("running") === false && g.eval("save.points") > 0, "W1: pagehide after resume settles");
+g = boot({}); g.eval("start(); dist = 500; coins = 10; togglePause();");
+g.document.hidden = true;
+fireWindow(g, "visibilitychange", {});
+assert(g.eval("running") === true && g.eval("paused") === true && g.eval("save.points") === 0,
+  "S5: paused run backgrounded is not settled");
+fireWindow(g, "pagehide", {});
+assert(g.eval("running") === true && g.eval("paused") === true && g.eval("save.points") === 0,
+  "S5: paused run pagehide does not settle (only running unpaused settles)");
 g = boot({}); g.eval("start(); dist = 50;");
 g.document.hidden = true;
 fireWindow(g, "visibilitychange", {});
@@ -720,5 +748,132 @@ assert(g.eval("milestonesHit.has(500) && fxAnimUntil > performance.now()"), "vis
 assert(g.eval("coins") >= 6, "visual: milestone chest + coin pickup still settle: " + g.eval("coins"));
 g.eval("ArisuScenery = undefined; ArisuSprites = undefined; ArisuEffects = undefined; draw();");
 assert(true, "visual: modules missing -> legacy draw fallback does not throw");
+
+// ---- Round6 回归（S1/S2/S3/S4/S6/S7/R6-2/R6-7/W12）----
+
+// S1 部分抛错逐实体回退不双画 + ctx 状态不泄漏
+g = boot({}); g.eval("start(); coinList = [{x: 300, y: 200}, {x: 400, y: 200}, {x: 500, y: 200}]; items = []; obstacles = [];" +
+  "window._coinEmoji = 0; window._vectorCoins = [];" +
+  "ctx.fillText = (t, x, y) => { if (t === '🪙') window._coinEmoji++; };" +
+  "ArisuSprites.drawCoin = (c2, coin) => { if (coin.x === 400) { ctx.globalCompositeOperation = 'lighter'; ctx.shadowBlur = 99; throw new Error('coin boom'); }" +
+  " window._vectorCoins.push(coin.x); ctx.globalCompositeOperation = 'lighter'; ctx.shadowBlur = 99; };" +
+  "draw();");
+assert(JSON.stringify(g.eval("window._vectorCoins")) === "[300,500]" && g.eval("window._coinEmoji") === 1,
+  "S1: coin partial throw falls back only that coin, no class double-draw: " +
+  g.eval("JSON.stringify(window._vectorCoins)") + "/" + g.eval("window._coinEmoji"));
+assert(g.eval("ctx.globalCompositeOperation") === "source-over" && g.eval("ctx.shadowBlur") === 0 && g.eval("ctx.globalAlpha") === 1,
+  "S1: ctx state reset after module throw");
+g = boot({}); g.eval("start(); coinList = []; items = []; obstacles = []; window._moonFallback = false;" +
+  "ctx.fillText = (t) => { if (t === '🌕') window._moonFallback = true; };" +
+  "ArisuScenery.drawBackground = () => { ctx.globalCompositeOperation = 'lighter'; ctx.shadowBlur = 99; ctx.globalAlpha = 0.3; throw new Error('bg boom'); };" +
+  "ArisuScenery.drawGround = () => { ctx.globalCompositeOperation = 'lighter'; throw new Error('ground boom'); };" +
+  "draw();");
+assert(g.eval("window._moonFallback") === true, "S1: scenery partial throw falls back to legacy sky/moon");
+assert(g.eval("ctx.globalCompositeOperation") === "source-over" && g.eval("ctx.shadowBlur") === 0 && g.eval("ctx.globalAlpha") === 1,
+  "S1: scenery leak does not poison rest of frame");
+g = boot({}); g.eval("start(); coinList = []; items = []; obstacles = []; window._runnerState = null;" +
+  "ctx.fillText = (t) => { if (String(t).includes('🏃')) window._runnerState = [ctx.globalCompositeOperation, ctx.shadowBlur]; };" +
+  "ArisuSprites.drawPlayer = () => { ctx.globalCompositeOperation = 'lighter'; ctx.shadowBlur = 99; throw new Error('player boom'); };" +
+  "draw();");
+assert(JSON.stringify(g.eval("window._runnerState")) === '["source-over",0]',
+  "S1: player fallback drawn with clean ctx state: " + g.eval("JSON.stringify(window._runnerState)"));
+
+// S2 sprites/scenery reducedMotion 接线 + 实时 matchMedia；S3 effects 喂 frameMs
+g = boot({}, { reduced: true });
+assert(g.eval("REDUCED_MOTION") === true && g.eval("ArisuSprites.getReducedMotion()") === true &&
+  g.eval("ArisuScenery.isReducedMotion()") === true, "S2: reduced motion synced to sprites+scenery at init");
+g.eval("start(); coinList = [{x: 300, y: 200}]; items = []; obstacles = []; window._rmOpts = {};" +
+  "ArisuSprites.drawPlayer = (c2, p, opts) => { window._rmOpts.player = opts.reducedMotion; };" +
+  "ArisuSprites.drawCoin = (c2, coin, t, opts) => { window._rmOpts.coin = opts && opts.reducedMotion; };" +
+  "ArisuScenery.drawBackground = (c2, w, h, gr, d, t, stage, opts) => { window._rmOpts.bg = opts && opts.reducedMotion; };" +
+  "draw();");
+assert(g.eval("window._rmOpts.player") === true && g.eval("window._rmOpts.coin") === true && g.eval("window._rmOpts.bg") === true,
+  "S2: per-call reducedMotion opts passed: " + g.eval("JSON.stringify(window._rmOpts)"));
+g._reducedMq.matches = false;
+g._reducedMq._l.forEach((f) => f({ matches: false }));
+assert(g.eval("REDUCED_MOTION") === false && g.eval("ArisuSprites.getReducedMotion()") === false &&
+  g.eval("ArisuScenery.isReducedMotion()") === false, "S2: live matchMedia change syncs all modules");
+g.eval("obstacles = []; items = []; coinList = []; spawnT = 99; itemT = 99; coinT = 99; stamina = 10000;" +
+  "window._fxOpts = null; ArisuEffects.update = (dt, opts) => { window._fxOpts = opts; };" +
+  "lastTs = 1000; loopAcc = 0; loop(1016.7);");
+assert(g.eval("window._fxOpts.reducedMotion") === false, "S2: effects gets live reducedMotion");
+assert(g.eval("window._fxOpts.frameMs") > 16 && g.eval("window._fxOpts.frameMs") < 17.5,
+  "S3: effects fed frameMs: " + g.eval("window._fxOpts.frameMs"));
+
+// S4 4219 宝箱不 beep 双响（号角归 finishLine）；普通宝箱 fanfare 失败才 beep
+g = boot({}); g.eval("start(); window._beeps = []; window._fan = [];" +
+  "beep = (f) => window._beeps.push(f);" +
+  "ArisuMusic.fanfare = (kind) => { window._fan.push(kind || 'milestone'); return true; };" +
+  "dist = 4218.9; speed = 720; stamina = 80; obstacles = []; items = []; coinList = []; update(0.05);");
+assert(!g.eval("window._beeps.includes(784)") && !g.eval("window._beeps.includes(1047)"),
+  "S4: 4219 chest does not beep over finish fanfare: " + g.eval("JSON.stringify(window._beeps)"));
+assert(g.eval("window._fan.includes('finish')") && g.eval("pendingFinish") === true, "S4: finish fanfare still plays");
+g = boot({}); g.eval("start(); window._beeps = []; beep = (f) => window._beeps.push(f);" +
+  "ArisuMusic.fanfare = () => false;" +
+  "dist = 499.9; speed = 720; stamina = 80; obstacles = []; items = []; coinList = []; update(0.05);");
+assert(g.eval("window._beeps.includes(784)"), "S4: non-4219 chest beeps when fanfare unavailable");
+
+// S6 循环必达：game-shell / sr-status 抛错不留死局
+g = boot({});
+{
+  const origGet = g.document.getElementById;
+  g.document.getElementById = (id) => { if (id === "game-shell") throw new Error("shell boom"); return origGet(id); };
+}
+g.eval("rafId = 0; start();");
+assert(g.eval("running") === true && g.eval("rafId") !== 0, "S6: start survives game-shell throw, loop scheduled");
+g = boot({}); g.eval("start(); dist = 4218.9; speed = 720; stamina = 80; obstacles = []; items = []; coinList = []; update(0.05);");
+{
+  const origGet = g.document.getElementById;
+  g.document.getElementById = (id) => { if (id === "sr-status") throw new Error("sr boom"); return origGet(id); };
+}
+g.eval("rafId = 0; continueEndless();");
+assert(g.eval("running") === true && g.eval("endless") === true && g.eval("rafId") !== 0 &&
+  g.eval("flashText").includes("无尽模式"), "S6: continueEndless survives sr-status throw, loop scheduled");
+
+// S7 僵尸局守卫：update 每帧抛错连续 30 帧强制结算（10 帧内仍隔离续跑，见 R7 段）
+g = boot({});
+g.eval("start(); const bad2 = {emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND};" +
+  "Object.defineProperty(bad2, 'x', { get() { throw new Error('boom'); } });" +
+  "obstacles = [bad2]; lastTs = 1000; loopAcc = 0;");
+for (let i = 1; i <= 35; i++) g.eval("loop(" + (1000 + i * 16.7) + ")");
+assert(g.eval("running") === false && g.eval("finalized") === true && g.els["overlay"].hidden === false,
+  "S7: 30 consecutive update throws force-settle instead of zombie run");
+
+// R6-2 月亮固定位置点月面计数、黎明月亮不可见时判定失效
+g = boot({}); g.eval("start(); dist = 400; coins = 0;"); // 月面固定逻辑 (830,56) -> client (341,23)
+for (let i = 0; i < 5; i++) {
+  fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 341, clientY: 23 });
+  fire(g, "game", "pointerup", { pointerId: 1 });
+}
+assert(g.eval("player.jumps") === 0 && g.eval("coins") >= 12,
+  "R6-2: tapping fixed moon counts, grants coins: jumps=" + g.eval("player.jumps") + " coins=" + g.eval("coins"));
+g.eval("dist = 4000; player.jumps = 0;"); // alpha<0.3 月亮几乎不可见，判定区失效
+fire(g, "game", "pointerdown", { isPrimary: true, button: 0, pointerId: 1, clientX: 341, clientY: 23 });
+assert(g.eval("player.jumps") === 1, "R6-2: invisible dawn moon does not eat jump");
+
+// R6-7 预警标记在 overlay 之上；彩虹光环落在精灵光环同位不双环
+g = boot({}); g.eval("start(); window._order = [];" +
+  "ArisuEffects.drawOverlay = () => window._order.push('overlay');" +
+  "ctx.fillText = (t) => { if (String(t).includes('◀')) window._order.push('marker'); };" +
+  "obstacles = [{x: 920, emoji: '🎄', flying: false, w: 44, h: 58, y: GROUND}]; curSpeedNow = 720; draw();");
+assert(g.eval("window._order.indexOf('overlay')") >= 0 &&
+  g.eval("window._order.indexOf('overlay')") < g.eval("window._order.indexOf('marker')"),
+  "R6-7: edge warning drawn after effects overlay: " + g.eval("JSON.stringify(window._order)"));
+g = boot({}); g.eval("start();");
+["up", "up", "down", "down", "left", "right", "left", "right", "b", "a"].forEach((a) => g.eval("egg('onInput', '" + a + "')"));
+assert(g.eval("egg('_state').rainbowT") > 0, "R6-7: konami rainbow active");
+g.eval("window._ellipses = []; ctx.ellipse = (x, y, rx, ry) => window._ellipses.push([x, y, rx, ry]);" +
+  "player.y = GROUND; player.ducking = false; player.runPhase = 0; hatT = 0; obstacles = []; items = []; coinList = []; draw();");
+{
+  const rainbow = g.eval("window._ellipses.filter(([x, y, rx, ry]) => rx === 20 && ry === 7.5)");
+  assert(rainbow.length === 1 && Math.abs(rainbow[0][1] - (g.eval("GROUND") - 54)) < 2,
+    "R6-7: rainbow halo aligned with sprite halo (y-54), not old y-76: " + JSON.stringify(rainbow));
+}
+
+// W12 HUD 最佳封顶 4219 与 records 同口径
+g = boot({}); g.eval("start(); save.best = 4219; dist = 6000; updateHud();");
+assert(String(g.els["hud-best"].textContent) === "4219", "W12: HUD best capped at 4219 in endless: " + g.els["hud-best"].textContent);
+g.eval("save.best = 100; dist = 3000; updateHud();");
+assert(String(g.els["hud-best"].textContent) === "3000", "W12: HUD best still tracks current run under cap");
 
 console.log("STATE OK");

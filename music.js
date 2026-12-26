@@ -28,8 +28,10 @@
  *                                        自动封顶），也可传 MIDI 音高数组自定义三连音
  *      两者都跟随静音（静音时不发声、不建 ctx）、共用同一 ctx、异常不外抛，
  *      返回 true=已排程，false=静音/节流/无音频（app 可据此决定是否回退 beep）。
- *      arpeggio 内置 60ms 节流，fanfare 内置 250ms 节流（finish 不受节流），
- *      app 连发调用不会叠爆。注意 stopMusic() 会掐掉已排的一次性音效，
+ *      arpeggio 内置 90ms 节流（step 封顶 8），fanfare 内置 250ms 节流（finish 不受节流），
+ *      app 连发调用不会叠爆。ctx 非 running（suspended/interrupted 且 resume 未立刻
+ *      生效）时两者直接返回 false、不在冻结时钟上排音，避免恢复后延迟补响。
+ *      注意 stopMusic() 会掐掉已排的一次性音效，
  *      完赛流程请先 stopMusic() 再 fanfare("finish")。
  *
  * 健壮性：本模块所有入口全包 try/catch——音频是装饰，任何异常都不许抛给调用方、
@@ -173,6 +175,7 @@
   var activeNodes = [];    // 已排未结束的 {osc, gain, end}，stopMusic 时统一淡出，防尾巴拖长/叠音
   var lastFanfareAt = -1;  // ctx 时间轴上的节流戳（ctx 重建时重置）
   var lastArpeggioAt = -1;
+  var lastInterruptedResumeAt = 0; // 墙钟节流：interrupted 恢复尝试间隔（ctx 时钟此时冻结，不能用它）
 
   function resetContextRefs() {
     ctx = null; master = null; musicGain = null;
@@ -231,7 +234,9 @@
 
   function resumeContext() {
     try {
-      if (ctx && ctx.state === "suspended") {
+      // iOS 来电/切后台打断后 ctx 进入非标准的 "interrupted"，与 suspended 一样要 resume，
+      // 否则音乐会静默到下次 startMusic
+      if (ctx && (ctx.state === "suspended" || ctx.state === "interrupted")) {
         var p = ctx.resume();
         if (p && p.catch) p.catch(function () {});
       }
@@ -323,13 +328,16 @@
     } catch (e) { /* 同上 */ }
   }
 
-  // 和弦垫：每声部三角波微失谐双振荡（±4 音分）营造合唱感，慢起、缓落
+  // 和弦垫：每声部三角波微失谐双振荡（±4 音分）营造合唱感，慢起、缓落。
+  // 增益砍半：双振荡共用同一 gain、同增益叠加，单声部实际峰值是 notePeak 的 2 倍，
+  // 不砍半时垫子（副歌四声部最坏 ≈0.095）比旋律基频还响、糊旋律；砍半后单声部
+  // 叠加峰值 ≈ 入参 peak，副歌四声部最坏 ≈0.047，回到铺底位置。
   function playPad(chord, time, durSec, peak, chorus, dest) {
     try {
       var notes = chord.pad.slice();
       if (chorus) notes.push(chord.pad[2] + 12); // 副歌垫子多一个高声部，更开阔
       notes.forEach(function (midi, idx) {
-        var notePeak = idx === notes.length - 1 && chorus ? peak * 0.5 : peak;
+        var notePeak = (idx === notes.length - 1 && chorus ? peak * 0.5 : peak) * 0.5;
         var gain = ctx.createGain();
         var end = time + durSec + 0.05;
         var attack = Math.min(0.18, durSec * 0.25);
@@ -511,6 +519,13 @@
   function schedule() {
     try {
       if (!playing || !ctx || !master) return;
+      // 播放中被 iOS 打断（来电等）进入 interrupted：没人会再调 startMusic，
+      // 靠调度定时器每秒重试 resume，打断结束即可自行恢复（suspended 不在此重试，
+      // 避免无手势时反复 resume 刷控制台警告，那条路由 startMusic 的手势负责）
+      if (ctx.state === "interrupted" && Date.now() - lastInterruptedResumeAt > 1000) {
+        lastInterruptedResumeAt = Date.now();
+        resumeContext();
+      }
       pruneNodes();
       // 追赶保护：定时器被节流/长任务延迟后，过去时刻的音符直接跳过（只推进乐谱
       // 位置、不发声），绝不把一堆旧音符瞬间全排出去爆音。迭代封顶防极端落后死循环。
@@ -609,6 +624,10 @@
         !!(kind && typeof kind === "object" && (kind.big || kind.kind === "finish"));
       if (!ensureContext()) return false;
       resumeContext();
+      // ctx 仍非 running（suspended/interrupted，resume 是异步的、未立刻生效）：
+      // 此时 currentTime 冻结，排下去会在 ctx 恢复时延迟补响一记过时号角。
+      // 直接放弃并返回 false，app 可回退 beep；节流戳也不记在冻结时钟上。
+      if (ctx.state !== "running") return false;
       var now = ctx.currentTime;
       if (!big && now - lastFanfareAt < 0.25) return false; // finish 不受节流，冲线必须响
       lastFanfareAt = now;
@@ -643,9 +662,9 @@
     } catch (e) { return false; }
   }
 
-  // 拾取琶音。step: 连击数（0 起，音高随连击沿 C 大调五声音阶上行、封顶），
+  // 拾取琶音。step: 连击数（0 起，音高随连击沿 C 大调五声音阶上行、封顶 8），
   // 或 MIDI 数组（自定义，最多 6 音），或 {step:n}/{notes:[...]}。
-  // 返回 true=已排程；false=静音/60ms 节流内/无音频。跟随静音、共用单 ctx、异常不外抛。
+  // 返回 true=已排程；false=静音/90ms 节流内/无音频/ctx 非 running。跟随静音、共用单 ctx、异常不外抛。
   var PENTA = [0, 2, 4, 7, 9]; // C 大调五声
   function arpeggio(step) {
     try {
@@ -655,7 +674,9 @@
       else if (step && typeof step === "object") notes = Array.isArray(step.notes) ? step.notes : null;
       if (!notes) {
         var s = step && typeof step === "object" ? step.step : step;
-        s = Math.max(0, Math.min(12, Math.floor(Number(s) || 0)));
+        // 封顶 8（最高三音 MIDI 91/93/96）：再高铃铛 5.4 倍泛音冲向 19kHz，
+        // 手机喇叭放不出、能放出的也刺耳
+        s = Math.max(0, Math.min(8, Math.floor(Number(s) || 0)));
         notes = [0, 1, 2].map(function (i) {
           var degree = s + i;
           return 72 + 12 * Math.floor(degree / 5) + PENTA[degree % 5];
@@ -665,8 +686,9 @@
       if (!notes.length) return false;
       if (!ensureContext()) return false;
       resumeContext();
+      if (ctx.state !== "running") return false; // 同 fanfare：不在冻结时钟上排音、免延迟补响
       var now = ctx.currentTime;
-      if (now - lastArpeggioAt < 0.06) return false; // 金币串连发不叠爆
+      if (now - lastArpeggioAt < 0.09) return false; // 90ms 节流：金币串连发不叠爆（每发 12 个振荡器）
       lastArpeggioAt = now;
       pruneNodes();
       var t = now + 0.01;

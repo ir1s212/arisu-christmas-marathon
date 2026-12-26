@@ -13,7 +13,7 @@
  *          bestCombo: bestCombo,
  *          milestones: milestonesHit.size,
  *          finished: d >= 4219,
- *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-11 成就；缺失不解锁）
+ *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-9 成就；缺失不解锁）
  *          skateSmashes: skateSmashRun, // 本局轮滑碾碎障碍数（skate-5 成就；缺失不解锁）
  *          endlessDist: d,              // 无尽局总距离（含 4219 前段；endless-6000 成就，
  *                                       //   缺失时回退用 dist 判定，dist 本就是含无尽的总距离）
@@ -104,10 +104,13 @@
     // 开满前五箱，与 dist 系列错开。旧 chests-3/chests-4 门槛低于 5，不迁移升格。
     { id: "chests-5",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 5 个里程碑宝箱（跑到 3600 米）", points: 25, test: (s) => (s.milestones || 0) >= 5 },
     // S12/T8：需 app 传 stats.drinks / stats.skateSmashes；字段缺失（undefined）绝不解锁。
-    // drinks 门槛 5→8→10→11（V2：10 瓶压在完赛者中位数上、达成 49-61% 是抛硬币
-    // 附赠；11 瓶达成 26-37% 才进区分度带）。门槛提高不迁移旧解锁（见迁移表注释）：
-    // drinks-5/8/10 的旧记录不兑换成 drinks-11，墙面不许挂没做到的事。
-    { id: "drinks-11",     icon: "🥤", name: "补给达人",     desc: "单局喝掉 11 瓶能量饮料",       points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 11 },
+    // drinks 门槛 5→8→10→11→9（W2：11 是保底 4 时代的账；保底改 5 又加
+    // >80% 待命后供给下移，现行完赛者喝瓶中位 8，≥11 达成完美档只剩 10.3%、
+    // 升级档 16.6%/12.9%，越升级越难。门槛按现行供给重定为中位 +1 的 9 瓶）。
+    // 迁移只走门槛降低方向（见迁移表注释）：旧 drinks-10/11 必然喝过 ≥9，
+    // 迁移到 drinks-9 且不重复发分；drinks-5/8 没做到 9，不升格兑换，
+    // 墙面不许挂没做到的事。
+    { id: "drinks-9",      icon: "🥤", name: "补给达人",     desc: "单局喝掉 9 瓶能量饮料",        points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 9 },
     { id: "skate-5",       icon: "🛼", name: "轮滑碾压者",   desc: "单局用轮滑碾碎 5 个障碍",      points: 25,  test: (s) => s.skateSmashes !== undefined && s.skateSmashes >= 5 },
     // T8 新增：无尽/用时跟上新系统。endlessDist 缺失回退 dist（dist 含无尽段）；
     // finishTimeSec 缺失/非正数绝不解锁，且必须真完赛（finished 或 dist>=4219）。
@@ -228,8 +231,9 @@
               if (KNOWN_IDS[id] && isFinite(v) && v > 0) state.unlocked[id] = Math.floor(v);
             });
             // 旧档迁移（旧 id -> 新 id）：只迁门槛降低的（做到旧门槛必然做到
-            // 新门槛：coins-250->200、coins-150->100、combo-10->8）。
-            // 门槛提高的一律不迁移升格（V2）：drinks-5/8/10 不兑换 drinks-11、
+            // 新门槛：coins-250->200、coins-150->100、combo-10->8、
+            // drinks-10/11->9，W2 门槛 11 降回 9 后旧持有者不丢墙面、不双发分）。
+            // 没做到新门槛的一律不迁移升格（V2）：drinks-5/8 不兑换 drinks-9、
             // speed-finish-120/105 不兑换 speed-finish-100、chests-3/4 不兑换
             // chests-5——积分已发不追回，但墙面不许挂没做到的事；旧 id 不在
             // 白名单里会被上面的清洗丢掉，达成新门槛时重新解锁。
@@ -237,6 +241,7 @@
             const LEGACY = {
               "coins-250": "coins-200", "coins-150": "coins-100",
               "combo-10": "combo-8",
+              "drinks-10": "drinks-9", "drinks-11": "drinks-9",
             };
             Object.keys(LEGACY).forEach((oldId) => {
               const v = Number(saved.unlocked[oldId]);

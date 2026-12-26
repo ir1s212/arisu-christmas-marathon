@@ -95,9 +95,11 @@ try {
   <section class="upgrades">
     <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
     <div class="upgrade-grid">
-      <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15 · 30 分</button>
-      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-3%/级（上限-24%） · 30 分</button>
-      <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现 · 30 分</button>
+      <!-- 静态文案与性价比排序一致（R6-W9）：幸运第一、耐力第二、速度后期刷用时；
+           app.js renderUpgrades 会动态重写按钮文案，那边的 desc 需同步同一排序 -->
+      <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15（性价比高，第二优先） · 30 分</button>
+      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-3%/级（上限-24%）·完赛用时奖励封顶+30（后期刷用时，前期先幸运/耐力） · 30 分</button>
+      <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现（性价比最高，第一优先） · 30 分</button>
     </div>
     <p class="medals" id="medals"></p>
   </section>
@@ -140,7 +142,8 @@ try {
     "💡 连续 5 次判定没喝到饮料，下一次判定必出低空饮料，旱不了太久。",
     "💡 耐力低于上限的 30% 时，饮料更容易刷出来，残血别慌。",
     "💡 金币分和距离分差不多各占一半，顺路的金币串值得绕一下。",
-    "💡 速度升级每级耐力消耗 -3%（上限 -24%），跑得快还省耐力。"
+    "💡 完赛还有用时奖励：112 秒起每快 1 秒 +1 分，封顶 +30 分。",
+    "💡 速度升级每级耐力消耗 -3%（上限 -24%），跑得快还省耐力；不过前期先点幸运和耐力更划算，速度留到后期刷用时。"
   ];
   var tipEl = document.getElementById("info-tip");
   if (tipEl) tipEl.textContent = tips[new Date().getDate() % tips.length];
@@ -156,7 +159,14 @@ try {
     var best = Math.min(4219, num(save.best));
     var endless = num(save.bestEndless);
     var total = (window.ACHIEVEMENTS && window.ACHIEVEMENTS.length) || 22;
-    var got = ach.unlocked ? Object.keys(ach.unlocked).length : 0;
+    // 成就计数认 ACHIEVEMENTS 白名单 id（R6-W7）：旧版已下线的成就 id
+    // 还留在存档里时不计数，与成就墙亮着的个数保持一致。
+    var got = 0;
+    if (ach.unlocked && window.ACHIEVEMENTS) {
+      got = window.ACHIEVEMENTS.filter(function (a) { return ach.unlocked[a.id]; }).length;
+    } else if (ach.unlocked) {
+      got = Object.keys(ach.unlocked).length;
+    }
     set("info-best", best + " m");
     set("info-endless", endless > 4219 ? endless + " m" : "—");
     set("info-ach", Math.min(got, total) + " / " + total);

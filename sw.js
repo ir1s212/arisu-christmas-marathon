@@ -25,7 +25,9 @@
 // 窗口影响。
 // 只有 PRECACHE 清单内的已知静态路径才入缓存且剥 query（?v=9 不另存条目）；
 // 未知 GET 不入缓存、query 不剥（id=1/id=2 绝不串体），只透传/兜底。
-const CACHE_VERSION = "v10"; // v10：画面重构三模块 scenery/sprites/effects 入预缓存，顺带清 v9 旧条目
+// 读缓存只读自己 CACHE_NAME（S8，不用搜全部缓存的 caches.match，旧版/
+// 同源其他项目条目不影子当前版）；根路径与 index.html 互为离线兜底。
+const CACHE_VERSION = "v11"; // v10：画面重构三模块 scenery/sprites/effects 入预缓存，顺带清 v9 旧条目
 const NETWORK_TIMEOUT_MS = 3000;
 const CACHE_TIMEOUT_MS = 1500;
 const PUT_WAIT_MS = 5000; // R4：cache.put 后台写入的 waitUntil 上限，挂起不钉死 SW
@@ -146,7 +148,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   const indexUrl = new URL("./index.html", self.location.href);
-  const rootPath = new URL("./", self.location.href).pathname;
+  const rootUrl = new URL("./", self.location.href);
+  const rootPath = rootUrl.pathname;
   const recordsUrl = new URL("./records.html", self.location.href);
   const isNavigate = request.mode === "navigate";
   const isIndex = url.pathname === indexUrl.pathname || url.pathname === rootPath;
@@ -184,15 +187,33 @@ self.addEventListener("fetch", (event) => {
     return windowKeys.some((key) => (generationWindows.get(key) || 0) > now);
   }
 
-  // 缓存兜底：先同 key，导航再退 index（未知导航路径/404 时至少给游戏首页）。
-  // Q5：cache.match 也竞速超时——Cache Storage 卡死（存储压力/损坏）时
+  // 缓存兜底：先同 key，导航再退首页。S8：只读自己 CACHE_NAME 的缓存，
+  // 绝不用 caches.match——它搜全部缓存、按创建序返回首个命中，activate
+  // 未跑/失败时旧版（甚至同源其他项目）的条目会影子掉当前版，读写不对称。
+  // 根路径与 index.html 是同一文档的两个预缓存 key：cacheKey 归一到
+  // index，但预缓存逐个 catch 允许 index 缺失而 "./" 成功——兜底时两个
+  // key 都试（index 在先：运行时写入只写 index，它更新），哪个存下了
+  // 哪个就能离线开局，根条目不再白存。
+  // Q5：缓存读取也竞速超时——Cache Storage 卡死（存储压力/损坏）时
   // 无界 await 会让 respondWith 永远 pending，有缓存也白屏；超时按无缓存处理。
   function cachedFallback() {
     if (forceFresh) return Promise.resolve(null);
+    const keys = [cacheKey];
+    if (isIndex || isNavigate) {
+      for (const key of [indexUrl.href, rootUrl.href]) {
+        if (!keys.includes(key)) keys.push(key);
+      }
+    }
     return withTimeout(
       caches
-        .match(cacheKey)
-        .then((cached) => cached || (isNavigate ? caches.match(indexUrl.href) : null))
+        .open(CACHE_NAME)
+        .then(async (cache) => {
+          for (const key of keys) {
+            const cached = await cache.match(key);
+            if (cached) return cached;
+          }
+          return null;
+        })
         .catch(() => null),
       CACHE_TIMEOUT_MS
     );

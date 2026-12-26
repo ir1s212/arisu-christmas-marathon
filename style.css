@@ -72,6 +72,9 @@ html { scrollbar-width: thin; scrollbar-color: #3d648c #0a1626; }
 
 /* ---- 顶部彩灯串 ---- */
 .garland {
+  /* 离屏降载（V6）：滚过顶部后浏览器跳过整串彩灯的渲染/动画，回滚自动恢复；
+     intrinsic 高度=灯 11px+margin-top 9px，auto 记住实测高不跳版。 */
+  content-visibility: auto; contain-intrinsic-size: auto 20px;
   display: flex; justify-content: space-between;
   max-width: 760px; margin: 0 auto 10px; padding: 0 6px;
   position: relative;
@@ -100,9 +103,11 @@ html { scrollbar-width: thin; scrollbar-color: #3d648c #0a1626; }
 .garland i:nth-child(4n+2) { background-color: var(--gold); box-shadow: 0 0 14px var(--gold), 0 0 30px rgba(255,217,77,.35); animation-delay: .4s; }
 .garland i:nth-child(4n+3) { background-color: #5aa9e6;     box-shadow: 0 0 14px #5aa9e6, 0 0 30px rgba(90,169,230,.35); animation-delay: .8s; }
 .garland i:nth-child(4n)   { background-color: var(--mint); box-shadow: 0 0 14px var(--mint), 0 0 30px rgba(168,230,176,.35); animation-delay: 1.2s; }
+/* 降载（V6）：只动 opacity/transform（可合成），不再逐帧 filter:brightness 走 paint；
+   亮度起伏由 opacity .45→1 + 高光层承担，静态双层 box-shadow 不参与动画。 */
 @keyframes bulb-twinkle {
-  from { opacity: .5; transform: scale(.85); filter: brightness(.8); }
-  to   { opacity: 1;  transform: scale(1.14); filter: brightness(1.25); }
+  from { opacity: .45; transform: scale(.85); }
+  to   { opacity: 1;   transform: scale(1.14); }
 }
 
 h1 {
@@ -234,12 +239,21 @@ h1 .title-accent {
     linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
   background-size: 220% 100%, 100% 100%, 100% 100%;
   background-position: 130% 0, 0 0, 0 0;
+  /* 降载（V6）：流光默认停（待机/结算/满耐力静置不扫 background-position）；
+     局中由下方 body.is-running 放行，暂停再停。 */
   animation: stamina-sheen 2.6s ease-in-out infinite;
+  animation-play-state: paused;
   border-radius: 999px;
   /* 常驻光晕降到 6px（R3-8），满耐力时不再糊到 pct 文字；低耐力脉冲由 app.js 内联覆盖 */
   box-shadow: 0 0 6px rgba(168, 230, 176, .45), inset 0 1px 0 rgba(255,255,255,.5);
   transition: width .15s ease;
 }
+body.is-running #stamina-fill, html.is-running #stamina-fill,
+.game-shell.is-running #stamina-fill { animation-play-state: running; }
+/* 暂停信号在暂停钮上（app.js syncToolButtons 切 .is-paused/aria-label），特异性高于上一条 */
+body.is-running:has(#pause-btn.is-paused) #stamina-fill,
+body.is-running:has(#pause-btn[aria-label*="继续"]) #stamina-fill { animation-play-state: paused; }
+body.is-paused #stamina-fill, .game-shell.is-paused #stamina-fill { animation-play-state: paused; }
 @keyframes stamina-sheen {
   0%, 55% { background-position: 130% 0, 0 0, 0 0; }
   100%    { background-position: -60% 0, 0 0, 0 0; }
@@ -292,15 +306,19 @@ h1 .title-accent {
 /* ---- R5-10 暂停时 DOM 侧 HUD/耐力/buffs 一起压暗，与 canvas 压暗对齐 ----
    暂停信号认暂停钮状态（app.js 切 .is-paused 与 aria-label「继续」），
    也认 shell/body 可能的 is-paused 类；:has 不支持的老 WebView 只是不压暗，无副作用。 */
-.hud, .stamina-row, #buffs { transition: opacity .2s ease, filter .2s ease; }
-.game-shell:has(#pause-btn.is-paused) .hud,
+/* V9：压暗不能加在 .hud 父级——filter/opacity<1 都会让父级成为 backdrop root，
+   子 pill 的 backdrop-filter 采不到页面背景、玻璃瞬间塌掉。故压暗直接落在
+   pill 自身（自身 backdrop 先采样页面、再被 opacity/filter 压暗，玻璃保留）；
+   .stamina-row 内无 backdrop 子元素、#buffs 是自身带 backdrop，均可整块压。 */
+.hud span, .stamina-row, #buffs { transition: opacity .2s ease, filter .2s ease; }
+.game-shell:has(#pause-btn.is-paused) .hud span,
 .game-shell:has(#pause-btn.is-paused) .stamina-row,
 .game-shell:has(#pause-btn.is-paused) #buffs,
-.game-shell:has(#pause-btn[aria-label*="继续"]) .hud,
+.game-shell:has(#pause-btn[aria-label*="继续"]) .hud span,
 .game-shell:has(#pause-btn[aria-label*="继续"]) .stamina-row,
 .game-shell:has(#pause-btn[aria-label*="继续"]) #buffs,
-.game-shell.is-paused .hud, .game-shell.is-paused .stamina-row, .game-shell.is-paused #buffs,
-body.is-paused .hud, body.is-paused .stamina-row, body.is-paused #buffs {
+.game-shell.is-paused .hud span, .game-shell.is-paused .stamina-row, .game-shell.is-paused #buffs,
+body.is-paused .hud span, body.is-paused .stamina-row, body.is-paused #buffs {
   opacity: .45; filter: saturate(.55);
 }
 
@@ -315,6 +333,30 @@ html:has(#overlay[hidden]) .game-shell,
 body.is-running .game-shell, body.running .game-shell { touch-action: none; }
 html:has(#overlay[hidden]) .controls button,
 body.is-running .controls button, body.running .controls button { touch-action: none; }
+/* V3 暂停态可滚动：暂停时 overlay 仍 hidden、is-running 仍在，上面三条会把暂停也锁死，
+   想暂停去看升级区/成就墙滚不下去。暂停信号认暂停钮（.is-paused/aria-label「继续」），
+   以下选择器特异性均高于锁滚动条目，暂停即解锁、继续即恢复锁；overscroll-y 仍 none
+   防下拉刷新（不挡正常滚动）。无 :has 的老 WebView 维持旧行为（暂停仍锁），无新副作用。 */
+html:has(#overlay[hidden]):has(#pause-btn.is-paused),
+html:has(#overlay[hidden]):has(#pause-btn[aria-label*="继续"]),
+body.is-running:has(#pause-btn.is-paused),
+body.is-running:has(#pause-btn[aria-label*="继续"]),
+body.running:has(#pause-btn.is-paused),
+body.is-running:has(.game-shell.is-paused),
+html:has(#overlay[hidden]):has(body.is-paused),
+html:has(#overlay[hidden]):has(.game-shell.is-paused),
+body.is-paused {
+  overflow: visible; overscroll-behavior-x: auto; overscroll-behavior-y: none;
+}
+html:has(#pause-btn.is-paused) .game-shell,
+html:has(#pause-btn[aria-label*="继续"]) .game-shell,
+body.is-paused .game-shell { touch-action: pan-y; }
+html:has(#pause-btn.is-paused) canvas,
+html:has(#pause-btn[aria-label*="继续"]) canvas,
+body.is-paused canvas { touch-action: pan-y; }
+html:has(#pause-btn.is-paused) .controls button,
+html:has(#pause-btn[aria-label*="继续"]) .controls button,
+body.is-paused .controls button { touch-action: manipulation; }
 
 /* ---- 舞台 ---- */
 .stage-wrap {
@@ -376,10 +418,12 @@ canvas {
      内容超高时 auto margin 归零、从顶部排，标题可达不用滚回去。 */
   display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   gap: 4px;
+  /* V2：alpha 全程 ≥.68（旧 .52→.66 压亮雪地正文仅约 3.5:1），顶部光晕 .16→.08 不再抬亮底；
+     blur 10→5px（透感主要来自 alpha），全舞台 backdrop 采样成本大降。 */
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(90,169,230,.16), transparent 55%),
-    linear-gradient(180deg, rgba(10,24,44,.52), rgba(6,14,28,.66));
-  backdrop-filter: blur(10px) saturate(1.35); -webkit-backdrop-filter: blur(10px) saturate(1.35);
+    radial-gradient(120% 90% at 50% 0%, rgba(90,169,230,.08), transparent 55%),
+    linear-gradient(180deg, rgba(10,24,44,.68), rgba(6,14,28,.78));
+  backdrop-filter: blur(5px) saturate(1.15); -webkit-backdrop-filter: blur(5px) saturate(1.15);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 60px rgba(4,10,22,.35);
   padding: 20px;
 }
@@ -500,7 +544,10 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 }
 
 /* ---- 升级 ---- */
-.upgrades { margin: 28px auto 0; max-width: 900px; }
+/* 离屏降载（V6）：升级区/成就墙在折线下时跳过渲染（含呼吸动画），滚近自动恢复；
+   contain-intrinsic-size 的 auto 记住实测高，首帧估高只影响初始滚动条长度。 */
+.upgrades { margin: 28px auto 0; max-width: 900px; content-visibility: auto; contain-intrinsic-size: auto 240px; }
+.achievements-wrap { content-visibility: auto; contain-intrinsic-size: auto 720px; }
 .achievements-wrap, footer { max-width: 900px; margin-left: auto; margin-right: auto; }
 .upgrades h2 { font-size: 18px; margin: 0 0 12px; }
 .points { color: #9db6cf; font-size: 14px; font-weight: 400; }
@@ -518,14 +565,23 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .upgrade:not(:disabled) {
   border-color: rgba(255, 217, 77, .85);
   background: linear-gradient(180deg, rgba(255,217,77,.14), rgba(255,217,77,.03) 55%), var(--glass), linear-gradient(180deg, #1d3a5c, var(--panel));
+  position: relative;
+}
+/* 降载（V6）：呼吸光晕改伪元素 opacity（可合成），不再逐帧动画 box-shadow 走 paint；
+   伪元素自身透明、只有外发光，pointer-events none 不挡点击。 */
+.upgrade:not(:disabled)::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  box-shadow: 0 0 20px rgba(255,217,77,.55);
+  opacity: .25; pointer-events: none;
   animation: upgrade-affordable 1.8s ease-in-out infinite alternate;
 }
 @keyframes upgrade-affordable {
-  from { box-shadow: 0 4px 0 #0a1626, 0 8px 18px rgba(0,0,0,.34), 0 0 6px rgba(255,217,77,.25), inset 0 1px 0 rgba(255,255,255,.20); }
-  to   { box-shadow: 0 4px 0 #0a1626, 0 8px 18px rgba(0,0,0,.34), 0 0 20px rgba(255,217,77,.55), inset 0 1px 0 rgba(255,255,255,.20); }
+  from { opacity: .25; }
+  to   { opacity: 1; }
 }
 .upgrade:hover:not(:disabled) { border-color: var(--gold); }
-.upgrade:active:not(:disabled) { box-shadow: 0 1px 0 #0a1626, 0 3px 8px rgba(0, 0, 0, .3); animation: none; }
+.upgrade:active:not(:disabled) { box-shadow: 0 1px 0 #0a1626, 0 3px 8px rgba(0, 0, 0, .3); }
+.upgrade:active:not(:disabled)::after { animation: none; opacity: .6; }
 .upgrade:disabled { opacity: .62; cursor: default; filter: saturate(.55); }
 .medals { color: var(--gold); text-shadow: var(--glow-gold); min-height: 22px; margin: 14px 0 0; font-weight: 600; }
 footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
@@ -542,7 +598,9 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 #achievements .ach-head { font-weight: 700; margin: 0 0 10px; text-align: center; }
 .ach-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  /* V4：min(160px,46%) 保证 <340px（320 小屏/折叠外屏/分屏）仍双列，不退化单列翻倍长；
+     ≥340px 时 46% >160px、取 160px 与旧账一致（390 双列不变）。 */
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 46%), 1fr));
   gap: 10px; justify-content: stretch;
 }
 .ach-card {
@@ -578,6 +636,11 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 .ach-card .ach-meta .ach-reward, .ach-card .ach-meta .ach-date { display: block; }
 @media (max-width: 640px) {
   .ach-grid { gap: 8px; }
+}
+/* V4 <340px 双列配套瘦身：图标列 34→26、内边距收窄，文字列在 320px 下仍有约 100px */
+@media (max-width: 339px) {
+  .ach-card { grid-template-columns: 26px minmax(0, 1fr); column-gap: 6px; padding: 8px; }
+  .ach-card .ach-icon { font-size: 19px; }
 }
 
 /* ---- 移动端 ---- */
@@ -832,10 +895,44 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 
 /* ---- 减少动效 ---- */
 @media (prefers-reduced-motion: reduce) {
-  .garland i, #stamina-fill, .upgrade:not(:disabled) { animation: none; }
-  button, .hud, .stamina-row, #buffs, .ach-card { transition: none; }
+  .garland i, #stamina-fill, .upgrade:not(:disabled)::after { animation: none; }
+  button, .hud span, .stamina-row, #buffs, .ach-card { transition: none; }
   #stamina-fill { transition: none; }
   button:hover:not(:disabled) { transform: none; }
+}
+
+/* ---- forced-colors 兜底（V10）：Windows 强制颜色下背景/阴影/模糊被剥，
+   渐变/金字/玻璃若无兜底会透明或糊成一片；统一回系统色，游戏画布与彩灯保留原色。 ---- */
+@media (forced-colors: active) {
+  body { background: Canvas; color: CanvasText; }
+  h1, .sub, .overlay p, footer, .points { color: CanvasText; text-shadow: none; }
+  h1 .title-accent, .sub strong, .hud strong, .points strong,
+  .info-band .info-v, .medals, .rotate-hint, .dom-toast, .noscript-note {
+    /* 含 background-clip:text 类渐变字的防御性回退：去背景、文字回系统色不透明 */
+    color: CanvasText; background: none; -webkit-text-fill-color: currentColor;
+    background-clip: border-box; -webkit-background-clip: border-box; text-shadow: none;
+  }
+  .hud span, #buffs, .info-band .info-cell, .overlay, .ach-locked, .ach-unlocked,
+  .tool-btns button, .touch-btns button, .upgrade {
+    background: Canvas; color: CanvasText;
+    border: 1px solid CanvasText; box-shadow: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .overlay kbd { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+  button, #start-btn, #share-btn, .endless-btn, #jump-btn {
+    background: ButtonFace; color: ButtonText;
+    border: 1px solid ButtonBorder; box-shadow: none; text-shadow: none;
+  }
+  button:disabled, .upgrade:disabled { color: GrayText; border-color: GrayText; opacity: 1; filter: none; }
+  .upgrade:not(:disabled)::after { display: none; }
+  .stamina-bar, .info-band .info-progress { background: Canvas; border: 1px solid CanvasText; box-shadow: none; }
+  #stamina-fill, .info-band .info-progress i { background: Highlight; box-shadow: none; animation: none; }
+  #stamina-pct, .info-band .info-k, .info-band .info-tip { color: CanvasText; }
+  .ach-card .ach-icon { filter: none; }
+  .garland i { forced-color-adjust: none; }
+  canvas { forced-color-adjust: none; }
+  button:focus-visible, a:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  ::selection { background: Highlight; color: HighlightText; }
 }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
