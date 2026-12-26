@@ -23,8 +23,11 @@
  * 坐标约定（与 app.js 现有判定对齐，R6-5 视觉不越判定线）：
  *   - drawPlayer：p.x 为身体中心，p.y 为脚底；站立头顶约 p.y-52（判定顶 p.y-62，
  *     光环外缘顶 ≥p.y-62 不探鸟区），下蹲头顶约 p.y-34（与下蹲判定顶一致，
- *     光环顶约 p.y-45、整圈在鸟底 p.y-52 之下）；护盾圈贴身 rx24/ry27
- *     （顶 p.y-53、底 p.y+1），不再圈出 16px 假领地。opts.groundY 可传地面线
+ *     光环顶约 p.y-45、整圈在鸟底 p.y-52 之下）；护盾圈贴身 rx22/ry27
+ *     （顶 p.y-53、底 p.y+1、右缘 p.x+23）。注意它只是贴身标识、不是判定
+ *     边界：触发 |dx|<34/36/40 时障碍视觉边缘已在 p.x+12..+14、深入圈内
+ *     约 9-11px（判定半宽与视觉半宽之差，圈再小就切身体，消不掉）。
+ *     opts.groundY 可传地面线
  *     给空中落点影（缺省 259.2=app 的 GROUND）。
  *   - drawObstacle：o.x 为判定中心；地面障碍 o.y=GROUND、视觉高约 52~58（判定 h=58，
  *     树顶星顶 -57.5 不超 -58 线），视觉宽 ≤44（判定半宽 34，不画宽误导）；
@@ -201,16 +204,24 @@
     ctx.globalAlpha = prev;
   }
   function groundShadow(ctx, x, y, rx, alpha) {
-    // 深色描边圈（R6-6）：投影压在雪堆/路灯光池上也不被切碎，落点可读
+    // 深色描边圈（R6-6）+ 雪面白 rim（R7-6）：投影压在光池/冰斑/脚印上
+    // 也不被切碎；白 rim 让暗影在暗槽线与亮光池两种底上都有一条可读边界。
     var prev = alphaOf(ctx);
     ctx.globalAlpha = prev * alpha;
-    ellStroke(ctx, x, y, rx, rx * 0.22, "#28466e", "rgba(16,32,56,.85)", 1.6);
+    ellPath(ctx, x, y, rx + 2.2, rx * 0.22 + 1.6);
+    setStroke(ctx, "rgba(255,255,255,.55)"); setLW(ctx, 1.4); ctx.stroke();
+    ellStroke(ctx, x, y, rx, rx * 0.22, "#1d3557", "rgba(10,22,40,.9)", 1.7);
     ctx.globalAlpha = prev;
   }
-  // 障碍分离底衬（R6-13）：亮障碍（冰/雪球）垫冷暗、暗障碍（岩石/蝙蝠）垫暖光，
-  // 与背景反着来——先保证「那是一团能撞的东西」，再谈好看
-  function backing(ctx, x, y, rx, ry, color) {
-    fillEll(ctx, x, y, rx, ry, color);
+  // 障碍分离底衬（R7-4）：七种障碍同一规格的深色偏移投影（右下 +2.5，
+  // 与左上日光一致），只做分离、不做发光。亮色径向光晕是拾取语言
+  // （道具白盘+彩环+光晕、金币柔光、护盾蓝光），障碍自带暖/冷光晕会
+  // 跟道具抢语言、余光里「发光=可拾取」被污染——旧版四种颜色/alpha
+  // 的底衬（冰冷暗 .30/岩暖 .20/蝠暖 .22/雪球冷暗 .32，树/礼物/雪人/
+  // 猫头鹰还没有）全部统一为这一团暗影，冰的青色径向光晕一并删除。
+  var BACKING = "rgba(12,24,42,.26)";
+  function backing(ctx, x, y, rx, ry) {
+    fillEll(ctx, x + 2.5, y + 2.5, rx, ry, BACKING);
   }
   function radialGlow(ctx, x, y, r, inner, outer) {
     if (typeof ctx.createRadialGradient === "function") {
@@ -467,13 +478,15 @@
 
     ctx.save();
     ctx.translate(num(p.x, 0), num(p.y, 0));
-    // ---- 落点影（R6-6）：空中也画、留在地面标落点，随高度缩小变淡；
-    // 在无敌闪烁 alpha 之前画，影子不跟着闪。groundY 缺省 app 的 GROUND=259.2
+    // ---- 落点影（R6-6/R7-6）：空中也画、留在地面标落点，随高度缩小变淡；
+    // 在无敌闪烁 alpha 之前画，影子不跟着闪。groundY 缺省 app 的 GROUND=259.2。
+    // R7-6：地面带减负（scenery 删虚线/槽线降 alpha）的同时影子本身加码——
+    // rx 下限 9→12、alpha 下限 0.12→0.20（贴地 17/0.34），不再是带内最淡最小。
     var groundY = num(opts.groundY, num(opts.GROUND, 259.2));
     var airH = clamp(groundY - num(p.y, groundY), 0, 180);
     var shK = clamp(airH / 140, 0, 1); // 0=贴地 1=二段跳高点量级
     groundShadow(ctx, 0, airH + 2.5,
-      duck ? 19 : lerp(16, 9, shK), lerp(0.26, 0.12, shK));
+      duck ? 19 : lerp(17, 12, shK), lerp(0.34, 0.2, shK));
     if (invulnAlpha < 1) ctx.globalAlpha = alphaOf(ctx) * invulnAlpha;
 
     // ---- 爆发拖尾：残影 + 速度线（最底层）----
@@ -506,10 +519,16 @@
     }
 
     // ---- 护盾底光 ----
-    // R6-5 护盾圈贴触发：rx24/ry27 贴身（顶 -53≈头顶、底 +1≈脚底），
-    // 障碍戳进圈的假领地从 16px 收到 ~5px；下蹲 rx23/ry18 顶 -34=下蹲判定顶
+    // R6-5/R7 护盾圈几何账（旧注释「假领地收到 ~5px」算错，纠正）：圈
+    // rx22/ry27、圆心 x+1 => 右缘 +23、顶 -53≈头顶、底 +1≈脚底。触发
+    // |dx|<hitW（地面 34/飞鸟 36/雪球 40）时障碍中心还在 +34..+40，
+    // 但视觉半宽约 21/22/28，视觉边缘已到 +13/+14/+12——即触发瞬间
+    // 障碍边缘已深入圈内约 9-11px。这是判定半宽 > 视觉半宽的固有差：
+    // 要让触发恰在圈缘，rx 得收到约 12、比裙摆(±13.5)还小，不可能。
+    // 圈的职责只是贴身标识、不额外夸大领地（旧 rx30 右缘 +31 更夸张）；
+    // 下蹲 rx21/ry18 顶 -34=下蹲判定顶。
     var shC = SK.shC;
-    shC.x = 1; shC.y = duck ? -16 : -26; shC.rx = duck ? 23 : 24; shC.ry = duck ? 18 : 27;
+    shC.x = 1; shC.y = duck ? -16 : -26; shC.rx = duck ? 21 : 22; shC.ry = duck ? 18 : 27;
     if (shield) {
       var prevS = alphaOf(ctx);
       ctx.globalAlpha = prevS * (0.85 + 0.15 * Math.sin(t * 4));
@@ -786,6 +805,7 @@
   // 地面障碍局部坐标原点=底边中心（o.y），向上为负；视觉宽 ≤44、高 50~58。
   // =====================================================================
   function drawTree(ctx, t, seed, reduced) {
+    backing(ctx, 0, -27, 21, 28); // R7-4 统一深色投影底衬（七种障碍同规格）
     // 树干 + 雪堆底座
     poly(ctx, [[-3.6, 0], [3.6, 0], [2.6, -9], [-2.6, -9]], "#7a4a2b", "rgba(60,32,16,.7)", 1);
     fillEll(ctx, 0, -0.8, 15, 3.4, "rgba(240,248,255,.95)");
@@ -804,7 +824,7 @@
       ctx.quadraticCurveTo(-hw * 0.55, top + tr.h * 0.42, 0, top);
       ctx.closePath();
       setFill(ctx, tr.col); ctx.fill();
-      setStroke(ctx, "rgba(10,46,30,.65)"); setLW(ctx, 1.2);
+      setStroke(ctx, "rgba(8,40,26,.85)"); setLW(ctx, 1.9); // R6-13 树描边与冰/岩同档
       if (ctx.lineJoin !== "round") ctx.lineJoin = "round";
       ctx.stroke();
       // 枝叶积雪：下缘一排扁雪包（同色一条路径批填充）+ 顶部雪尘
@@ -856,12 +876,13 @@
   }
 
   function drawSnowmanBall(ctx, cx, cy, r) { // 三段雪球身（蓝灰阴影面 + 高光）
-    circStroke(ctx, cx, cy, r, "#f6fbff", "#9db9d4", 1.4);
+    circStroke(ctx, cx, cy, r, "#f6fbff", "#7d9cbd", 1.8); // R6-13 雪人描边加深加粗
     ellPath(ctx, cx + r * 0.34, cy + r * 0.3, r * 0.72, r * 0.78, 0, -0.4, Math.PI * 0.72);
     setStroke(ctx, "rgba(150,185,220,.65)"); setLW(ctx, r * 0.34); ctx.stroke();
     fillEll(ctx, cx - r * 0.38, cy - r * 0.42, r * 0.34, r * 0.2, "rgba(255,255,255,.95)", -0.6);
   }
   function drawSnowman(ctx, t, seed, reduced) {
+    backing(ctx, 0, -27, 21, 28);
     // 树枝手臂（先画，压在身体后）
     var wave = reduced ? 0 : Math.sin(t * 2.6 + seed) * 2.2;
     seg(ctx, -8, -31, -19, -38 + wave, 2.6, "#6e4525");
@@ -907,15 +928,16 @@
   }
 
   function drawGift(ctx, t, seed, reduced) {
+    backing(ctx, 0, -27, 21, 28);
     fillEll(ctx, 0, -0.8, 17, 3.2, "rgba(240,248,255,.9)");
-    // 盒身（正面红 + 右侧暗面，立体感）
-    poly(ctx, [[-18, 0], [12, 0], [12, -38], [-18, -38]], "#d63a44", "rgba(120,20,30,.7)", 1.3);
-    poly(ctx, [[12, 0], [19, -4.5], [19, -42.5], [12, -38]], "#a92f3c", "rgba(120,20,30,.7)", 1.3);
-    poly(ctx, [[-18, -38], [12, -38], [19, -42.5], [-11, -42.5]], "#e85560", "rgba(120,20,30,.55)", 1.1);
+    // 盒身（正面红 + 右侧暗面，立体感；描边 R6-13 与冰/岩同档 1.9）
+    poly(ctx, [[-18, 0], [12, 0], [12, -38], [-18, -38]], "#d63a44", "rgba(105,16,26,.88)", 1.9);
+    poly(ctx, [[12, 0], [19, -4.5], [19, -42.5], [12, -38]], "#a92f3c", "rgba(105,16,26,.88)", 1.9);
+    poly(ctx, [[-18, -38], [12, -38], [19, -42.5], [-11, -42.5]], "#e85560", "rgba(105,16,26,.75)", 1.5);
     // 盒盖
-    poly(ctx, [[-19.5, -37], [13.5, -37], [13.5, -45], [-19.5, -45]], "#c23340", "rgba(120,20,30,.7)", 1.3);
-    poly(ctx, [[13.5, -37], [20.5, -41.5], [20.5, -49.5], [13.5, -45]], "#93262f", "rgba(120,20,30,.7)", 1.3);
-    poly(ctx, [[-19.5, -45], [13.5, -45], [20.5, -49.5], [-12.5, -49.5]], "#e04a55", "rgba(120,20,30,.55)", 1.1);
+    poly(ctx, [[-19.5, -37], [13.5, -37], [13.5, -45], [-19.5, -45]], "#c23340", "rgba(105,16,26,.88)", 1.9);
+    poly(ctx, [[13.5, -37], [20.5, -41.5], [20.5, -49.5], [13.5, -45]], "#93262f", "rgba(105,16,26,.88)", 1.9);
+    poly(ctx, [[-19.5, -45], [13.5, -45], [20.5, -49.5], [-12.5, -49.5]], "#e04a55", "rgba(105,16,26,.75)", 1.5);
     // 金丝带（竖 + 横 + 顶面延续）
     ctx.fillStyle = C.gold;
     ctx.fillRect(-6.5, -45, 7, 45);
@@ -958,7 +980,7 @@
     seg(ctx, pts[0][0] + 2.5, pts[0][1] - 3, hi[0], hi[1], 2.2, "rgba(255,255,255,.85)");
   }
   function drawIce(ctx, t, seed, reduced) {
-    backing(ctx, 0, -26, 21, 30, "rgba(16,42,72,.30)"); // 冷暗底衬：雪地/雾前先跳出来
+    backing(ctx, 0, -27, 21, 28); // R7-4 统一深色投影（原冷暗 .30 与他种不一致）
     fillEll(ctx, 0, -0.6, 20, 4.2, "rgba(24,58,92,.5)"); // 底座深色压边
     fillEll(ctx, 0, -0.8, 17, 3.2, "rgba(240,248,255,.95)");
     drawIceShard(ctx, ICE_SHARD_L, "#9fd0f0", ICE_HI_L);
@@ -972,7 +994,7 @@
     seg(ctx, -6, -20, 2, -14, 1.2, "rgba(90,160,210,.7)");  // 内裂纹
     seg(ctx, 2, -14, 8, -19, 1.2, "rgba(90,160,210,.7)");
     seg(ctx, -3, -32, 4, -27, 1.1, "rgba(90,160,210,.6)");
-    radialGlow(ctx, 0, -26, 24, "rgba(140,220,255,.28)", "rgba(140,220,255,0)");
+    // R7-4 删除冰的青色径向光晕：发光=可拾取，障碍只留暗影+深描边+闪光点
     if (!reduced) {
       var tw = Math.sin(t * 4.4 + seed);
       if (tw > 0.4) sparkle(ctx, -1, -50, 5.5, "#eaf9ff", (tw - 0.4) * 1.7);
@@ -981,7 +1003,7 @@
   }
 
   function drawRock(ctx, t, seed, reduced) {
-    backing(ctx, 0, -25, 23.5, 29, "rgba(255,190,120,.20)"); // 暖色轮廓光对冲冷背景（栅栏/小屋/近林）
+    backing(ctx, 0, -27, 21, 28); // R7-4 统一深色投影（原暖色光晕像拾取提示，已删）
     fillEll(ctx, 0, -0.6, 21, 4.2, "rgba(20,30,46,.5)"); // 底座深色压边
     fillEll(ctx, 0, -0.8, 18, 3.2, "rgba(240,248,255,.9)");
     // 主岩体（多边形切面，深描边 2.2 逻辑px，R6-13）
@@ -1027,6 +1049,7 @@
     var flap = reduced ? 0 : Math.sin(t * 13 + seed);
     var bobY = reduced ? 0 : Math.sin(t * 6.5 + seed) * 1.6;
     ctx.translate(0, bobY);
+    backing(ctx, 0, 0, 21, 17); // R7-4 统一深色投影（飞鸟同规格、随 bob）
     // 双翼（扇动：翼尖上下摆，羽缘扇贝）
     for (var side = -1; side <= 1; side += 2) {
       var tipX = side * 22, tipY = -7 - flap * 9;
@@ -1051,7 +1074,7 @@
     poly(ctx, [[-5, 12], [5, 12], [7, 19], [2.4, 17.4], [0, 19.6], [-2.4, 17.4], [-7, 19]],
       "#6e5136", "rgba(66,44,24,.7)", 1.1);
     // 身体 + 肚皮羽纹
-    ellStroke(ctx, 0, 1, 12.6, 15.6, "#96754f", "rgba(66,44,24,.75)", 1.4);
+    ellStroke(ctx, 0, 1, 12.6, 15.6, "#96754f", "rgba(52,34,16,.92)", 1.9); // R6-13 猫头鹰描边同档
     fillEll(ctx, 0, 6.5, 8.4, 9.6, "#f2e3c8");
     if (typeof ctx.ellipse === "function") { // 肚皮羽纹 9 弧同描边，一条路径批描
       ctx.beginPath();
@@ -1108,10 +1131,11 @@
 
   function drawBat(ctx, t, seed, reduced) {
     // R6-5 翼尖 ±22（原 ±28）同猫头鹰：触发时翼尖恰抵裙摆边，不提前扫身
-    // R6-13 暖底衬+提亮翼面+深描边 2.1：夜空/极光下先看见身体，不只剩眼牙白点
+    // R7-4 统一深色投影+提亮翼面+深描边 2.1：原暖色光晕先于身体被看见、
+    // 形似路灯/道具光晕，已删；夜空下靠翼面提亮与描边先看见身体
     var flap = reduced ? 0 : Math.sin(t * 17 + seed);
     if (!reduced) ctx.translate(0, Math.sin(t * 8.5 + seed) * 1.8);
-    backing(ctx, 0, -1, 24, 18, "rgba(255,176,102,.22)");
+    backing(ctx, 0, 0, 21, 17);
     for (var side = -1; side <= 1; side += 2) {
       var tipX = side * 22, tipY = -6 - flap * 10;
       ctx.beginPath();
@@ -1170,7 +1194,7 @@
     // 球体+滚动纹理同在一个 translate 里：球体渐变用局部坐标建一次缓存复用
     ctx.save();
     ctx.translate(cx, cy);
-    circ(ctx, 0, 0, r + 2.6, "rgba(20,52,86,.32)"); // R6-13 冷暗底衬圈：白球在雪地/雪雾前有边
+    circ(ctx, 2.5, 2.5, r + 2.6, BACKING); // R7-4 统一深色偏移投影（原冷暗圈 .32）
     if (typeof ctx.createRadialGradient === "function") {
       setFill(ctx, cachedGradient(ctx, "snowball", function () {
         var g = ctx.createRadialGradient(-10, -12, 4, 0, 0, r + 2);
@@ -1472,15 +1496,16 @@
     // reducedMotion：金币正对玩家静止（不翻面、不浮动、无周期星芒），判定中心不变
     var spin = reduced ? 1 : Math.cos(t * 5.2 + seed); // -1..1 翻面
     var face = Math.abs(spin);                      // 1=正对玩家
-    // R6-9 rx 下限 2.6→4.5：侧面相位宽 9 逻辑=6.1 实际px（原 3.5），
-    // 一串金币不再总有两三枚处于「消失」竖线相位
-    var rx = 4.5 + 7.5 * face, ry = 12;
+    // R7-12 翻面幅度收窄：rx 只在 7..12 间摆（原 4.5..12，侧面 9x24 是
+    // 「胖鸡蛋」、星面消失只剩两圈压纹）。侧面宽 14 逻辑=9.5 实际px，
+    // 星面按 rx/12 等比压扁但永不消失，一串金币每枚都读得出是金币。
+    var rx = 7 + 5 * face, ry = 12;
     var bobY = reduced ? 0 : Math.sin(t * 3.4 + seed) * 1.6;
     ctx.save();
     ctx.translate(x, y + bobY);
     // 柔光底（固定局部坐标，渐变缓存复用：7 枚金币同帧只建一次）
-    radialGlow(ctx, 0, 0, 17, "rgba(255,217,77,.34)", "rgba(255,217,77,0)");
-    // 币身渐变：rx 量化到整数入缓存（翻面全程至多 ~10 个渐变，之后零新建）
+    radialGlow(ctx, 0, 0, 15, "rgba(255,217,77,.26)", "rgba(255,217,77,0)"); // R7-12 柔光收小降档，与道具光晕拉开层级
+    // 币身渐变：rx 量化到整数入缓存（翻面全程至多 6 个渐变（rxq 7..12），之后零新建）
     if (typeof ctx.createLinearGradient === "function") {
       var rxq = Math.round(rx);
       setFill(ctx, cachedGradient(ctx, "coin|" + rxq, function () {
@@ -1496,21 +1521,18 @@
     // 内圈压纹
     ellPath(ctx, 0, 0, Math.max(1.4, rx - 2.7), ry - 2.7);
     ctx.strokeStyle = "rgba(184,122,16,.8)"; ctx.lineWidth = 1.4; ctx.stroke();
-    ellPath(ctx, 0, 0, Math.max(1.1, rx - 3.6), ry - 3.6);
-    ctx.strokeStyle = "rgba(255,243,184,.85)"; ctx.lineWidth = 1; ctx.stroke();
-    // 星面（正对时显形，侧面时压扁淡出）
-    if (face > 0.24) {
-      ctx.save();
-      ctx.globalAlpha *= clamp((face - 0.24) / 0.5, 0, 1);
-      ctx.scale(Math.max(0.22, face), 1);
-      starPath(ctx, 0, 0.4, 6.4, 2.8, -Math.PI / 2);
-      ctx.fillStyle = "#e8a91c"; ctx.fill();
-      ctx.strokeStyle = "rgba(150,95,10,.75)"; ctx.lineWidth = 1; ctx.lineJoin = "round"; ctx.stroke();
-      circ(ctx, 0, 0.4, 1.5, "#fff3b8");
-      ctx.restore();
-    } else { // 侧面高光竖线，读出厚度（rx≥4.5 后竖线有实体宽，不再是 3.5px 细线）
-      seg(ctx, 0, -ry + 2.5, 0, ry - 2.5, 2.6, "rgba(255,243,184,.9)");
+    if (face > 0.35) { // 内压纹第二圈只在较正对时画，侧面不与星面挤成蛋纹
+      ellPath(ctx, 0, 0, Math.max(1.1, rx - 3.6), ry - 3.6);
+      ctx.strokeStyle = "rgba(255,243,184,.85)"; ctx.lineWidth = 1; ctx.stroke();
     }
+    // 星面常驻：按 rx/12（0.58..1）等比压扁，侧面也保留星形轮廓（R7-12）
+    ctx.save();
+    ctx.scale(rx / 12, 1);
+    starPath(ctx, 0, 0.4, 6.4, 2.8, -Math.PI / 2);
+    ctx.fillStyle = "#e8a91c"; ctx.fill();
+    ctx.strokeStyle = "rgba(150,95,10,.75)"; ctx.lineWidth = 1; ctx.lineJoin = "round"; ctx.stroke();
+    circ(ctx, 0, 0.4, 1.5, "#fff3b8");
+    ctx.restore();
     // 左上高光弧
     ellPath(ctx, 0, 0, Math.max(1.6, rx - 1.3), ry - 1.3, 0, Math.PI * 1.08, Math.PI * 1.58);
     ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.stroke();

@@ -34,13 +34,18 @@
 //   爆发 1.55× / 轮滑 1.35× 会触发，正常加速到 720 不会常驻速度线。
 // 粒子池上限 420、速度线 64，不泄漏；雪尘+拖尾有子上限 160，满池时重要粒子
 //   （火花/烟花/光环）优先覆盖雪尘/拖尾，雪尘/拖尾永不覆盖重要粒子（宁可不生成）。
-// 质量档：默认 auto——draw() 的帧间隔做 EMA，持续掉帧（EMA>20.5ms）自动降档、
-//   长时间流畅（EMA<17.8ms 约 15s）自动升档，档位 2 高 / 1 中 / 0 低，依次减
-//   雪花量、雪晶改圆点、关地面闪点/光晕/色调、降雪尘产出。也可手动锁定：
-//   ArisuEffects.setQuality(0|1|2|"low"|"medium"|"high")，setQuality("auto") 恢复自动，
-//   getQuality() 读当前档；update 的 opts.quality 同义、opts.frameMs 可显式喂帧时
-//   （每帧喂一次即可，省略则用 draw 的 t 间隔）。reducedMotion 与质量档叠加生效。
-// reducedMotion 时雪花/粒子减量、关速度线、光晕不呼吸。
+// 质量档：默认 auto——帧时 EMA 驱动，持续掉帧（EMA>20.5ms 约 30 帧）自动降档、
+//   长时间流畅（EMA<17.8ms 约 900 帧/15s）自动升档，变动后冷却 180 帧，
+//   档位 2 高 / 1 中 / 0 低，依次减雪花量、雪晶改圆点、关地面闪点/光晕/色调、
+//   降雪尘产出。帧时单源（R7-7）：update 的 opts.frameMs 显式喂入时 draw 的
+//   t 间隔不再重复喂（旧版双喂让 streak/冷却推进翻倍、15 帧就降档）；
+//   不喂 frameMs 时才用 draw 间隔，显式喂入停摆 1s 后 draw 自动接管。
+//   档位切换时色调/光晕/地面反光/雪量 0.5s 交叉淡化，不跳色不突变雪量。
+//   也可手动锁定：ArisuEffects.setQuality(0|1|2|"low"|"medium"|"high")，
+//   setQuality("auto") 恢复自动，getQuality() 读当前档；update 的
+//   opts.quality 同义。reducedMotion 与质量档叠加生效。
+// reducedMotion 时雪花/粒子减量、关速度线、光晕不呼吸、地面闪点与烟花
+//   闪烁改恒定 alpha（不留冻结相位/频闪，R7-8）。
 // 所有入参做有限性清洗，NaN/垃圾值不抛错、不产生 NaN 绘制。
 (function (global) {
   // ---- 常量 ----
@@ -110,6 +115,24 @@
   var quality = 2, qualityAuto = true;
   var frameEma = null, badStreak = 0, goodStreak = 0, qualityCooldown = 0;
   var lastDrawT = null;         // 上次 draw 的 t，算帧间隔喂 EMA
+  var explicitFeedAt = -Infinity; // 最近一次 update 显式喂 frameMs 的墙钟秒（单源仲裁，R7-7）
+  var qualityFade = null;       // { from, to, t0 } 档位切换 0.5s 交叉淡化
+  function nowSec() {
+    return (typeof performance !== "undefined" && performance.now
+      ? performance.now() : Date.now()) / 1000;
+  }
+  // 档位相关量按淡化进度在 from/to 间插值；无淡化时精确返回当前档值
+  // （reduced 轨迹确定性/稳态不被淡化逻辑污染）
+  function qLerp(values) {
+    if (!qualityFade) return values[quality];
+    var k = (nowSec() - qualityFade.t0) / 0.5;
+    if (k >= 1) { qualityFade = null; return values[quality]; }
+    if (k <= 0) return values[qualityFade.from];
+    return values[qualityFade.from] + (values[qualityFade.to] - values[qualityFade.from]) * k;
+  }
+  function noteQualityChange(from, to) {
+    if (from !== to) qualityFade = { from: from, to: to, t0: nowSec() };
+  }
 
   // 雪花：按层预生成满额，绘制/更新时按 reducedMotion 与画布宽度截取前若干
   var flakes = [];
@@ -129,7 +152,7 @@
   })();
   function activeFlakes(layerIdx) {
     // 宽度下限 0.35（原 0.6）：窄屏恰是弱机，雪量应随宽度真降；再叠质量档与 reduced
-    var scale = clamp(view.W / 900, 0.35, 1.15) * Q_SNOW[quality] * (reduced ? 0.35 : 1);
+    var scale = clamp(view.W / 900, 0.35, 1.15) * qLerp(Q_SNOW) * (reduced ? 0.35 : 1);
     return Math.max(2, Math.round(LAYERS[layerIdx].n * scale));
   }
 
@@ -189,6 +212,7 @@
     else if (q === "high" || q === "full") v = 2;
     else if (typeof q === "number" && isFinite(q)) v = clamp(Math.round(q), 0, 2);
     if (v === null) return quality;
+    noteQualityChange(quality, v);
     quality = v; qualityAuto = false;
     badStreak = 0; goodStreak = 0; qualityCooldown = 0;
     return quality;
@@ -206,8 +230,10 @@
     badStreak = frameEma > 20.5 ? badStreak + 1 : 0;
     goodStreak = frameEma < 17.8 ? goodStreak + 1 : 0;
     if (badStreak >= 30 && quality > 0) {
+      noteQualityChange(quality, quality - 1);
       quality--; qualityCooldown = 180; badStreak = 0; goodStreak = 0;
     } else if (goodStreak >= 900 && quality < 2) {
+      noteQualityChange(quality, quality + 1);
       quality++; qualityCooldown = 180; badStreak = 0; goodStreak = 0;
     }
   }
@@ -220,7 +246,12 @@
     var speed = clamp(finiteOr(opts.speed, 0), 0, 2000);
     reduced = !!opts.reducedMotion;
     if (opts.quality !== undefined) setQuality(opts.quality);
-    if (opts.frameMs !== undefined) feedFrameMs(Number(opts.frameMs));
+    if (opts.frameMs !== undefined) {
+      // 显式帧时是权威单源（R7-7）：打戳后 draw 间隔不再重复喂 EMA，
+      // streak/冷却按真实帧数推进（30 帧降档/180 帧冷却，不再翻倍）
+      explicitFeedAt = nowSec();
+      feedFrameMs(Number(opts.frameMs));
+    }
     if (opts.playerX !== undefined) playerX = isFinite(Number(opts.playerX)) ? Number(opts.playerX) : null;
     if (opts.playerY !== undefined) playerY = isFinite(Number(opts.playerY)) ? Number(opts.playerY) : null;
     if (dt <= 0) return;
@@ -237,7 +268,8 @@
       if (seen[f.layer]++ >= counts[f.layer]) continue;
       var L = LAYERS[f.layer];
       f.y += f.vy * fallScale * dt;
-      f.x += (Math.sin(time * f.swayFreq + f.phase) * f.swayAmp - 6 -
+      // 减动效摆幅收到四成（雪还在落，不左右晃，R7-8）
+      f.x += (Math.sin(time * f.swayFreq + f.phase) * f.swayAmp * (reduced ? 0.4 : 1) - 6 -
         (running ? speed * L.par : 0)) * dt;
       f.rot += f.rotV * rotScale * dt;
       if (f.y > view.H + 10) { f.y = -10; f.x = Math.random() * view.W; }
@@ -247,7 +279,7 @@
 
     // 脚下雪尘：贴地奔跑时按速度产出，向后上方扬起、膨胀淡出
     if (running && playerX !== null && playerY !== null && playerY >= view.GROUND - 2) {
-      dustAcc += dt * (speed / 26) * (reduced ? 0.45 : 1) * Q_DUST[quality];
+      dustAcc += dt * (speed / 26) * (reduced ? 0.45 : 1) * qLerp(Q_DUST);
       while (dustAcc >= 1) {
         dustAcc -= 1;
         spawn("dust",
@@ -272,7 +304,7 @@
       lineIntensity = Math.max(0, lineIntensity - dt * 3);
     }
     if (lineIntensity > 0.02) {
-      lineAcc += dt * 46 * lineIntensity * Q_LINE[quality];
+      lineAcc += dt * 46 * lineIntensity * qLerp(Q_LINE);
       while (lineAcc >= 1) {
         lineAcc -= 1;
         for (var j = 0; j < LINE_CAP; j++) {
@@ -398,11 +430,13 @@
   // 雪花批处理：同层 alpha 相同，圆点合并一条路径一次 fill；雪晶三臂按 rot
   // 直接算端点合并一条路径一次 stroke（免逐朵 save/translate/rotate/restore），
   // 中心点再合并一次 fill。整层至多 3 次光栅操作（原逐朵 fill/stroke）。
-  // 质量档 <2 或 reducedMotion 时雪晶降为圆点。
+  // 质量档 <2 或 reducedMotion 时雪晶降为圆点；档位切换 0.5s 内雪晶臂
+  // 与圆点交叉淡化（R7-7），稳态轨迹与旧版一致。
   function drawSnowLayer(ctx, layerIdx) {
     var L = LAYERS[layerIdx];
     var limit = activeFlakes(layerIdx), seen = 0, i, f;
-    var crystals = L.crystal > 0 && quality === 2 && !reduced;
+    var crystalK = L.crystal > 0 && !reduced ? qLerp([0, 0, 1]) : 0;
+    var crystals = crystalK > 0.01;
     var dots = false, arms = false;
     // 圆点遍（非雪晶的朵；雪晶朵的中心点在第三遍单独 alpha）
     ctx.fillStyle = "rgba(255,255,255," + L.alpha + ")";
@@ -418,9 +452,23 @@
     }
     if (dots) ctx.fill();
     if (!crystals) return;
+    if (crystalK < 0.99) { // 淡化中：雪晶朵的圆点形态同步淡入/淡出
+      seen = 0;
+      ctx.fillStyle = "rgba(255,255,255," + (L.alpha * (1 - crystalK)).toFixed(3) + ")";
+      ctx.beginPath();
+      for (i = 0; i < flakes.length && seen < limit; i++) {
+        f = flakes[i];
+        if (f.layer !== layerIdx) continue;
+        seen++;
+        if (f.r < L.crystal) continue;
+        ctx.moveTo(f.x + f.r, f.y);
+        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
     // 雪晶臂遍：三条交叉臂随 rot 旋转，整层统一线宽 L.lw
     seen = 0;
-    ctx.strokeStyle = "rgba(255,255,255," + L.alpha + ")";
+    ctx.strokeStyle = "rgba(255,255,255," + (L.alpha * crystalK).toFixed(3) + ")";
     ctx.lineWidth = L.lw;
     ctx.lineCap = "round";
     ctx.beginPath();
@@ -442,7 +490,7 @@
     ctx.stroke();
     // 雪晶中心遍（略亮于臂）
     seen = 0;
-    ctx.fillStyle = "rgba(255,255,255," + Math.min(1, L.alpha + 0.15) + ")";
+    ctx.fillStyle = "rgba(255,255,255," + (Math.min(1, L.alpha + 0.15) * crystalK).toFixed(3) + ")";
     ctx.beginPath();
     for (i = 0; i < flakes.length && seen < limit; i++) {
       f = flakes[i];
@@ -457,41 +505,51 @@
   }
 
   function drawGroundReflection(ctx, W, H, GROUND, t) {
-    if (quality === 0) return; // 低档整段跳过：省渐变填充与闪点
+    // 档位淡化系数（R7-7）：降到 0 档时反光 0.5s 淡出而非整段消失跳变；
+    // 稳态低档系数为 0 整段跳过（省渐变填充与闪点）
+    var sheenK = qLerp([0, 1, 1]);
+    if (sheenK <= 0.01) return;
     // 雪面整体光泽带（贴地最亮、向下消散）
     var sheen = ctx.createLinearGradient(0, GROUND, 0, H);
-    sheen.addColorStop(0, "rgba(255,255,255,0.13)");
-    sheen.addColorStop(0.45, "rgba(255,255,255,0.04)");
+    sheen.addColorStop(0, "rgba(255,255,255," + (0.13 * sheenK).toFixed(3) + ")");
+    sheen.addColorStop(0.45, "rgba(255,255,255," + (0.04 * sheenK).toFixed(3) + ")");
     sheen.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = sheen;
     ctx.fillRect(0, GROUND, W, H - GROUND);
-    // 玩家光环在雪面上的倒影光斑（脚下偏下、压扁的径向光；中档起跳过省一渐变）
-    if (playerX !== null && quality === 2) {
+    // 玩家光环在雪面上的倒影光斑（脚下偏下、压扁的径向光；中档起跳过省一渐变，
+    // 2→1 降档时随淡化系数收掉不跳变）。半径 52→34、alpha 0.22→0.18
+    // （R6-6/R7-6：一团绿雾不许抢落点影的对比度）
+    var blobK = qLerp([0, 0, 1]);
+    if (playerX !== null && blobK > 0.01) {
       ctx.save();
-      ctx.translate(playerX, GROUND + 15);
+      ctx.translate(playerX, GROUND + 12);
       ctx.scale(1, 0.26);
-      var blob = ctx.createRadialGradient(0, 0, 2, 0, 0, 52);
-      blob.addColorStop(0, "rgba(190,255,205,0.22)");
-      blob.addColorStop(0.6, "rgba(170,230,255,0.10)");
+      var blob = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
+      blob.addColorStop(0, "rgba(190,255,205," + (0.18 * blobK).toFixed(3) + ")");
+      blob.addColorStop(0.6, "rgba(170,230,255," + (0.08 * blobK).toFixed(3) + ")");
       blob.addColorStop(1, "rgba(170,230,255,0)");
       ctx.fillStyle = blob;
       ctx.beginPath();
-      ctx.arc(0, 0, 52, 0, Math.PI * 2);
+      ctx.arc(0, 0, 34, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
     // 滚动闪点：雪面结晶反光，随奔跑左移、各自明灭。
-    // 明灭 alpha 量化 4 档后同档合并一条路径一次 fill（26 次 fillRect → ≤4 次）
+    // 明灭 alpha 量化 4 档后同档合并一条路径一次 fill（26 次 fillRect → ≤4 次）。
+    // 减动效改恒定中值 alpha 单档全画（R7-8：不闪烁、也不停在随机相位）；
+    // 闪点数随档位淡化插值，降档不整批消失。
     var groundH = Math.max(12, H - GROUND - 12);
-    var sparkN = Math.round(Q_SPARKLE[quality] * (reduced ? 0.5 : 1));
+    var sparkN = Math.round(qLerp(Q_SPARKLE) * (reduced ? 0.5 : 1));
     ctx.fillStyle = "#ffffff";
     for (var b = 0; b < 4; b++) {
-      ctx.globalAlpha = (0.055 + b * 0.03) * (reduced ? 0.5 : 1);
+      ctx.globalAlpha = reduced ? 0.05 : 0.055 + b * 0.03;
       ctx.beginPath();
       var any = false;
       for (var i = 0; i < sparkN; i++) {
-        var tw = 0.5 + 0.5 * Math.sin(t * 2.3 + i * 1.71);
-        if (Math.min(3, Math.floor(tw * 4)) !== b) continue;
+        if (!reduced) {
+          var tw = 0.5 + 0.5 * Math.sin(t * 2.3 + i * 1.71);
+          if (Math.min(3, Math.floor(tw * 4)) !== b) continue;
+        } else if (b > 0) break;
         var gx = ((i * 173.3 - scrollX * 0.9) % (W + 40) + W + 40) % (W + 40) - 20;
         var gy = GROUND + 7 + ((i * 37.7) % groundH);
         ctx.rect(gx, gy, 9 + (i % 4) * 4, 1.6);
@@ -523,7 +581,7 @@
         }
         a = soft ? p.alpha * Math.sin(Math.PI * prog)
                  : p.alpha * (1 - prog * prog);
-        if (p.twinkle && prog > 0.45) {
+        if (p.twinkle && !reduced && prog > 0.45) { // 减动效烟花不闪烁（R7-8）
           a *= 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * 26 + p.seed * 44));
         }
         if (a <= 0.01) continue;
@@ -540,8 +598,12 @@
   function draw(ctx, W, H, GROUND, tRaw) {
     if (!ctx || !syncView(W, H, GROUND)) return;
     var t = finiteOr(tRaw, time);
-    // 帧间隔喂质量 EMA（t 应为每帧递增的墙钟秒；冻结/倒退/暂停大间隔自动忽略）
-    if (lastDrawT !== null) feedFrameMs((t - lastDrawT) * 1000);
+    // 帧间隔喂质量 EMA（t 应为每帧递增的墙钟秒；冻结/倒退/暂停大间隔自动忽略）。
+    // 单源仲裁（R7-7）：update 显式喂 frameMs 活跃时（1s 内喂过）draw
+    // 不再重复喂——旧版双喂让降档/冷却速度翻倍；显式喂入停摆后 draw 接管。
+    if (lastDrawT !== null && nowSec() - explicitFeedAt > 1) {
+      feedFrameMs((t - lastDrawT) * 1000);
+    }
     lastDrawT = t;
     ctx.save();
     drawGroundReflection(ctx, view.W, view.H, view.GROUND, t);
@@ -577,14 +639,17 @@
       for (var i = 0; i < 4; i++) tintCur[i] += (target[i] - tintCur[i]) * k;
     }
     var rgb = Math.round(tintCur[0]) + "," + Math.round(tintCur[1]) + "," + Math.round(tintCur[2]);
-    // 低档跳过色调全屏填充（scenery 已染色，不丢阶段感）；tintCur 照常过渡，升档不跳色
-    if (quality > 0) {
-      ctx.fillStyle = "rgba(" + rgb + "," + tintCur[3].toFixed(3) + ")";
+    // 低档跳过色调全屏填充（scenery 已染色，不丢阶段感）；tintCur 照常过渡，
+    // 档位切换时 alpha 0.5s 交叉淡化（R7-7：降档不整屏跳色）
+    var tintK = qLerp([0, 1, 1]);
+    if (tintK > 0.01) {
+      ctx.fillStyle = "rgba(" + rgb + "," + (tintCur[3] * tintK).toFixed(3) + ")";
       ctx.fillRect(0, 0, w, h);
     }
-    // 顶部光晕只在高档（又一层全屏渐变填充，中低档先砍它）
-    if (quality === 2) {
-      var glowA = 0.10 + (reduced ? 0 : 0.025 * Math.sin(t * 0.8));
+    // 顶部光晕只在高档（又一层全屏渐变填充，中低档先砍它；2→1 淡出不整层消失）
+    var glowK = qLerp([0, 0, 1]);
+    if (glowK > 0.01) {
+      var glowA = (0.10 + (reduced ? 0 : 0.025 * Math.sin(t * 0.8))) * glowK;
       var glow = ctx.createRadialGradient(w / 2, -h * 0.28, 10, w / 2, -h * 0.28, h * 1.15);
       glow.addColorStop(0, "rgba(" + rgb + "," + glowA.toFixed(3) + ")");
       glow.addColorStop(1, "rgba(" + rgb + ",0)");

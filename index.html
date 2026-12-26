@@ -95,8 +95,11 @@ try {
   <section class="upgrades">
     <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
     <div class="upgrade-grid">
-      <!-- 静态文案与性价比排序一致（R6-W9）：幸运第一、耐力第二、速度后期刷用时；
-           app.js renderUpgrades 会动态重写按钮文案，那边的 desc 需同步同一排序 -->
+      <!-- 静态文案只是 JS 加载前/无 JS 时的兜底：app.js 初始化即用 UPGRADES 的
+           desc 经 renderUpgrades() 重写这三个按钮，玩家实际看到的以 app.js 为准。
+           两边必须同文案同排序（R6-W9/X3）：幸运第一优先、耐力第二优先、
+           速度后期刷用时且完赛用时奖励封顶 +30；改任一边的 desc 须同批改另一边，
+           不许只改静态层假装修好、也不许两条线同时写「先点」。 -->
       <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15（性价比高，第二优先） · 30 分</button>
       <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-3%/级（上限-24%）·完赛用时奖励封顶+30（后期刷用时，前期先幸运/耐力） · 30 分</button>
       <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现（性价比最高，第一优先） · 30 分</button>
@@ -152,20 +155,35 @@ try {
     var el = document.getElementById(id);
     if (el && el.textContent !== text) el.textContent = text;
   }
+  function plain(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
   function render() {
     var save = {}, ach = {};
-    try { save = JSON.parse(localStorage.getItem("arisu-marathon") || "{}"); } catch (e) {}
-    try { ach = JSON.parse(localStorage.getItem("arisu-marathon-achievements") || "{}"); } catch (e) {}
+    // 存档为 "null"/数组/垃圾时 JSON.parse 不抛错但结果不是对象（S12）：
+    // 不守卫则 save.best 读 null 每 4 秒抛一次、信息带永久冻结。
+    try { var ps = JSON.parse(localStorage.getItem("arisu-marathon") || "{}"); if (plain(ps)) save = ps; } catch (e) {}
+    try { var pa = JSON.parse(localStorage.getItem("arisu-marathon-achievements") || "{}"); if (plain(pa)) ach = pa; } catch (e) {}
     var best = Math.min(4219, num(save.best));
-    var endless = num(save.bestEndless);
+    var endless = Math.min(999999, num(save.bestEndless)); // 与 achievements clamp 同上限，防垃圾值显示 99999999 m
     var total = (window.ACHIEVEMENTS && window.ACHIEVEMENTS.length) || 22;
-    // 成就计数认 ACHIEVEMENTS 白名单 id（R6-W7）：旧版已下线的成就 id
-    // 还留在存档里时不计数，与成就墙亮着的个数保持一致。
+    // 成就计数与成就墙同口径（R6-W7/S12）：只数 ACHIEVEMENTS 白名单 id 且
+    // 值为有限正数时间戳的（垃圾值如 'x' 不算解锁）；旧 id 按 achievements.js
+    // loadAchievements 的迁移表折算（coins-250->200、coins-150->100、
+    // combo-10->8），墙面亮几个这里就数几个。drinks 旧单局 id 不迁移
+    // （X2 累计口径不升格），不在表里、自然不计数。
     var got = 0;
-    if (ach.unlocked && window.ACHIEVEMENTS) {
-      got = window.ACHIEVEMENTS.filter(function (a) { return ach.unlocked[a.id]; }).length;
-    } else if (ach.unlocked) {
-      got = Object.keys(ach.unlocked).length;
+    if (plain(ach.unlocked) && window.ACHIEVEMENTS) {
+      var legacy = { "coins-250": "coins-200", "coins-150": "coins-100", "combo-10": "combo-8" };
+      var counted = {};
+      Object.keys(ach.unlocked).forEach(function (id) {
+        var v = Number(ach.unlocked[id]);
+        if (!isFinite(v) || v <= 0) return;
+        counted[legacy[id] || id] = true;
+      });
+      got = window.ACHIEVEMENTS.filter(function (a) { return counted[a.id]; }).length;
+    } else if (plain(ach.unlocked)) {
+      got = Object.keys(ach.unlocked).filter(function (id) {
+        var v = Number(ach.unlocked[id]); return isFinite(v) && v > 0;
+      }).length;
     }
     set("info-best", best + " m");
     set("info-endless", endless > 4219 ? endless + " m" : "—");

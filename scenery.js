@@ -4,7 +4,7 @@
 // 集成方法（主爱丽丝集成时）：
 // 1. index.html 在 app.js 之前加一行：<script src="scenery.js"></script>
 // 2. app.js 的 draw() 里，用下面两行替换原有的 skyGradient/aurora/月亮/远山小树/
-//    地面渐变/跑道虚线那一段（实体、金币、障碍、雪花仍在之后照常画）：
+//    地面渐变/跑道压痕那一段（实体、金币、障碍、雪花仍在之后照常画）：
 //      ArisuScenery.drawBackground(ctx, W, H, GROUND, dist, tSec, themeStage(dist));
 //      ArisuScenery.drawGround(ctx, W, H, GROUND, dist, tSec);
 //    tSec 为秒数（如 performance.now() / 1000）。stage 可省略，省略时按 dist 推导。
@@ -12,8 +12,8 @@
 // 接口：
 //   ArisuScenery.drawBackground(ctx, W, H, GROUND, dist, t, stage[, opts])
 //     天空渐变（按 stage）+ 星星闪烁/流星（夜晚）+ 极光带（极光阶段）+ 月亮光晕
-//     + 黄昏/黎明低空日光 + 远山雪顶（视差 0.1）+ 丘陵（0.18）
-//     + 中景松林剪影两层（0.3 / 0.5，基线按深度上抬、均矮于障碍树，无彩灯/礼物/星顶）
+//     + 黄昏/黎明高空日轮（让开道具航道） + 远山雪顶（视差 0.1）+ 丘陵（0.18）
+//     + 中景松林剪影两层（0.3 / 0.5，疏林分档高、基线贴同层地形带、均矮于障碍树，无彩灯/礼物/星顶）
 //     + 远处小屋窗光/烟囱炊烟（0.42）+ 近景栅栏/雪堆/路灯（0.8）+ 地平线雾带。
 //   ArisuScenery.drawGround(ctx, W, H, GROUND, dist, t[, opts])
 //     opts 可选：布尔值或 { reducedMotion: bool, stage: 阶段 }（drawGround 的 opts 也可直接传
@@ -23,7 +23,7 @@
 //     点按判定请用 isMoonTap(W,x,y,dist)（圆形判定 r=MOON_HIT_R，月面 alpha<MOON_MIN_ALPHA 时失效），
 //     不要再在 app/easter 各写一份矩形死区。moonCenter(W) 返回 {x,y,r,hitR}。
 //   ArisuScenery.drawNearLayer(ctx, W, H, GROUND, dist, t, stage[, opts])
-//     单独画近景层（雪堆/低栅栏/路灯，0.8）；drawBackground 传 opts.skipNearLayer=true 时
+//     单独画近景层（雪堆/栅栏/路灯，0.8）；drawBackground 传 opts.skipNearLayer=true 时
 //     跳过近景，集成方可在 shake translate 内补画本函数，使路灯本体与 drawGround 的光池同抖对齐（R6-11）。
 //   ArisuScenery.setReducedMotion(bool) / isReducedMotion()
 //     减动效开关：停流星、极光流动/垂帘、星星与彩灯闪烁、路灯闪烁、炊烟与雪粒闪光
@@ -177,41 +177,41 @@
   // ---------- 调色板关键帧（距离与 theme.js SKY_KEYS 对齐，天空色与 theme 完全一致） ----------
   // 每帧按 dist 在相邻关键帧间 smooth 插值；stage 强制时取代表距离采样。
   var KEYS = [
-    { d: 0,    skyTop: [43, 45, 92],    skyMid: [122, 74, 110],  skyBot: [240, 150, 90],
+    { d: 0,    skyTop: [43, 45, 92],    skyMid: [116, 68, 106],  skyBot: [226, 132, 80],
       mtnBack: [104, 80, 118], mtn: [66, 54, 96], snowCap: [252, 226, 214], hill: [74, 58, 96],
       forestFar: [54, 46, 80], forestNear: [35, 37, 63], pineSnow: [214, 196, 220],
       fence: [76, 52, 50], cabin: [88, 60, 56], cabinRoof: [62, 42, 52], pile: [238, 220, 220],
-      gTop: [248, 234, 224], gMid: [234, 216, 218], gBot: [208, 192, 210], edge: [168, 202, 232],
-      groove: [150, 140, 178], drift: [226, 208, 218],
-      star: 0.25, moon: 0.35, aurora: 0, lamp: 0.75, mist: 0.16, sun: 1, sunX: 0.58 },
+      gTop: [242, 226, 214], gMid: [228, 208, 210], gBot: [200, 184, 202], edge: [168, 202, 232],
+      groove: [136, 124, 166], drift: [226, 208, 218],
+      star: 0.25, moon: 0.35, aurora: 0, lamp: 0.75, mist: 0.16, sun: 1, sunX: 0.32 },
     { d: 800,  skyTop: [10, 22, 38],    skyMid: [18, 38, 63],    skyBot: [26, 51, 80],
       mtnBack: [32, 50, 74], mtn: [21, 37, 59], snowCap: [206, 226, 246], hill: [24, 42, 62],
       forestFar: [16, 34, 50], forestNear: [10, 26, 38], pineSnow: [150, 182, 216],
       fence: [32, 36, 48], cabin: [40, 38, 50], cabinRoof: [26, 28, 42], pile: [196, 218, 240],
       gTop: [228, 240, 252], gMid: [200, 220, 242], gBot: [166, 194, 226], edge: [120, 186, 240],
       groove: [110, 148, 196], drift: [188, 212, 238],
-      star: 1, moon: 1, aurora: 0, lamp: 1, mist: 0.1, sun: 0, sunX: 0.54 },
+      star: 1, moon: 1, aurora: 0, lamp: 1, mist: 0.1, sun: 0, sunX: 0.31 },
     { d: 1800, skyTop: [6, 18, 34],     skyMid: [10, 34, 52],    skyBot: [16, 58, 64],
       mtnBack: [24, 48, 60], mtn: [17, 37, 51], snowCap: [198, 236, 234], hill: [19, 44, 54],
       forestFar: [12, 36, 44], forestNear: [8, 28, 34], pineSnow: [140, 204, 200],
       fence: [28, 38, 44], cabin: [36, 40, 46], cabinRoof: [24, 32, 38], pile: [190, 230, 228],
       gTop: [224, 244, 242], gMid: [192, 226, 230], gBot: [154, 198, 210], edge: [110, 220, 214],
       groove: [96, 160, 172], drift: [182, 222, 224],
-      star: 1, moon: 0.85, aurora: 1, lamp: 1, mist: 0.12, sun: 0, sunX: 0.5 },
+      star: 1, moon: 0.85, aurora: 1, lamp: 1, mist: 0.12, sun: 0, sunX: 0.3 },
     { d: 3000, skyTop: [24, 34, 72],    skyMid: [64, 62, 102],   skyBot: [128, 94, 108],
       mtnBack: [72, 68, 100], mtn: [50, 52, 82], snowCap: [232, 224, 238], hill: [58, 58, 90],
       forestFar: [42, 50, 74], forestNear: [29, 39, 59], pineSnow: [188, 196, 226],
       fence: [50, 46, 60], cabin: [62, 54, 64], cabinRoof: [44, 40, 56], pile: [222, 222, 238],
       gTop: [234, 232, 242], gMid: [210, 210, 230], gBot: [180, 184, 212], edge: [140, 196, 238],
       groove: [128, 138, 184], drift: [202, 204, 228],
-      star: 0.45, moon: 0.5, aurora: 0.3, lamp: 0.85, mist: 0.18, sun: 0, sunX: 0.48 },
-    { d: 4219, skyTop: [52, 84, 140],   skyMid: [176, 112, 104], skyBot: [222, 164, 116],
+      star: 0.45, moon: 0.5, aurora: 1, lamp: 0.85, mist: 0.18, sun: 0, sunX: 0.29 },
+    { d: 4219, skyTop: [52, 84, 140],   skyMid: [158, 98, 98],   skyBot: [204, 142, 104],
       mtnBack: [120, 104, 130], mtn: [86, 80, 114], snowCap: [255, 238, 222], hill: [96, 86, 118],
       forestFar: [68, 74, 98], forestNear: [45, 59, 79], pineSnow: [236, 222, 224],
       fence: [82, 64, 64], cabin: [98, 74, 68], cabinRoof: [70, 52, 60], pile: [246, 232, 224],
-      gTop: [253, 242, 228], gMid: [242, 224, 210], gBot: [216, 198, 198], edge: [150, 204, 240],
-      groove: [168, 152, 168], drift: [236, 220, 210],
-      star: 0, moon: 0.12, aurora: 0, lamp: 0.45, mist: 0.22, sun: 1, sunX: 0.46 },
+      gTop: [246, 232, 216], gMid: [234, 214, 198], gBot: [208, 188, 188], edge: [150, 204, 240],
+      groove: [148, 130, 150], drift: [230, 212, 200],
+      star: 0, moon: 0.12, aurora: 0, lamp: 0.45, mist: 0.17, sun: 1, sunX: 0.28 },
   ];
   var COLOR_FIELDS = ["skyTop", "skyMid", "skyBot", "mtnBack", "mtn", "snowCap", "hill",
     "forestFar", "forestNear", "pineSnow", "fence", "cabin", "cabinRoof", "pile",
@@ -243,6 +243,13 @@
       var sf = SCALAR_FIELDS[s];
       out[sf] = lerp(a[sf], b[sf], t);
     }
+    // 极光不走关键帧插值：旧版 800→1800 插值使极光 800 米起渗入「夜晚」
+    // （1400 米已 0.65）、3000→4219 插值使它残留进「黎明」（3300 米仍 0.25），
+    // 与 theme.js auroraAlpha 及阶段名（极光 1400–3300）对不上。改用与
+    // theme 完全相同的窗口：1400 淡入、1800–3000 全盛、3300 消失。
+    out.aurora = d < 1400 || d > 3300 ? 0
+      : d < 1800 ? (d - 1400) / 400
+      : d > 3000 ? 1 - (d - 3000) / 300 : 1;
     return out;
   }
 
@@ -338,10 +345,19 @@
   var PEAKS = makePeaks(1125, MTN_TILE, 8, 92, 152, 130, 215);
   var PEAKS_BACK = makePeaks(778, MTN_BACK_TILE, 7, 62, 108, 150, 240);
 
-  function makeForest(seed, tile, count, hMin, hMax, decoratedEvery) {
-    var r = rng(seed), arr = [];
+  // R7-5 松林分三档高（矮/中/高洗牌分配，档内随机）：旧版 30+24 棵/1200
+  // 同高同色挤成锯齿墙（竖屏同屏约 25 棵、每 15 实际px 一棵）；现砍三分之一
+  // （20+16）并拉开高度档，疏密与高低都有节奏，障碍树不再混在墙里。
+  function makeForest(seed, tile, count, tiers, decoratedEvery) {
+    var r = rng(seed), arr = [], deck = [];
+    for (var d = 0; d < count; d++) deck.push(d % tiers.length);
+    for (var sh = count - 1; sh > 0; sh--) { // Fisher-Yates：三档均匀打散不扎堆
+      var sj = Math.floor(r() * (sh + 1)), tmp = deck[sh];
+      deck[sh] = deck[sj]; deck[sj] = tmp;
+    }
     for (var i = 0; i < count; i++) {
-      var h = hMin + r() * (hMax - hMin);
+      var tier = tiers[deck[i]];
+      var h = tier[0] + r() * (tier[1] - tier[0]);
       arr.push({
         x: (i + 0.15 + r() * 0.7) * tile / count,
         h: h, w: h * (0.42 + r() * 0.16),
@@ -352,8 +368,9 @@
     return arr;
   }
   var FOREST_FAR_TILE = 1200, FOREST_NEAR_TILE = 1200;
-  var FOREST_FAR = makeForest(3401, FOREST_FAR_TILE, 30, 30, 46, 0); // R6-3 矮于障碍树(59.5)
-  var FOREST_NEAR = makeForest(9021, FOREST_NEAR_TILE, 24, 34, 48, 0); // R6-3 降高+去装饰，不与障碍树抢语言
+  var FOREST_FAR = makeForest(3401, FOREST_FAR_TILE, 20, [[23, 29], [31, 37], [39, 45]], 0);
+  var FOREST_NEAR = makeForest(9021, FOREST_NEAR_TILE, 16, [[27, 33], [35, 41], [43, 48]], 0);
+  // 两层最高档仍矮于障碍树(约 57)，且不带装饰，不与障碍树抢语言（R6-3/R7-5）
 
   var CABIN_TILE = 1900;
   var CABINS = [
@@ -391,8 +408,8 @@
   var DRIFT_TILE = 1100;
   var DRIFTS = (function () {
     var r = rng(1212), arr = [];
-    for (var i = 0; i < 9; i++) {
-      arr.push({ x: (i + r() * 0.7) * DRIFT_TILE / 9, w: 120 + r() * 130, h: 6 + r() * 8 }); // R6-14 前景雪堆降高
+    for (var i = 0; i < 7; i++) {
+      arr.push({ x: (i + r() * 0.7) * DRIFT_TILE / 7, w: 90 + r() * 100, h: 6 + r() * 8 }); // R6-14/R7-6 前景雪堆降高+收窄减量，不横贯底沿
     }
     return arr;
   })();
@@ -547,30 +564,41 @@
   }
 
   function drawMoonAndSun(ctx, W, GROUND, pal, world, t) {
-    // 黄昏/黎明日光（R6-4）：sunX 全关键帧落在 0.46–0.58W 安全区（避玩家 x≈100 与右侧入场口），
-    // 日轮上抬到 GROUND-110（盘底约 -90，不压飞鸟航道中心 -70），光晕半径 190→95 并降 alpha。
+    // 黄昏/黎明日光（R7-3）：旧位 (0.46–0.58W, GROUND-110) 正压高空道具/金币航道
+    // （道具中心 -46..-136、金币中心 -40..-150），白盘/金币穿过亮盘被吃对比。
+    // 现 sunX 全关键帧 0.28–0.32W（避玩家 x≈100/130、0.4–0.65W 跳跃落点区与右侧
+    // 入场口/月亮），圆心抬到 GROUND-186、盘 r19 => 盘底 -167，高于金币最高点
+    // （中心 -150、币顶 -162）5px、高于道具盘顶（-136-16.2）约 15px，航道整条让开；
+    // 光晕 r95→64 并再降 alpha，晕尾扫到航道上沿时已近乎透明。
     if (pal.sun > 0.02) {
-      var sunX = clamp(pal.sunX, 0.45, 0.6) * W, sunY = GROUND - 110;
+      var sunX = clamp(pal.sunX, 0.26, 0.34) * W, sunY = Math.max(34, GROUND - 186);
       var sunQ = Math.round(pal.sun / 0.02), sunA = sunQ * 0.02;
       var scx = Math.round(sunX / 8) * 8, scy = Math.round(sunY / 8) * 8;
       var sgKey = "sun|" + scx + "|" + scy + "|" + sunQ;
       var sg = gradGet(ctx, sgKey);
       if (!sg) {
-        sg = makeRadial(ctx, scx, scy, 4, scx, scy, 95,
-          "rgba(255,170,100," + (0.2 * sunA).toFixed(3) + ")");
+        sg = makeRadial(ctx, scx, scy, 4, scx, scy, 64,
+          "rgba(255,170,100," + (0.14 * sunA).toFixed(3) + ")");
         if (hasStops(sg)) {
-          sg.addColorStop(0, "rgba(255,196,120," + (0.38 * sunA).toFixed(3) + ")");
-          sg.addColorStop(0.35, "rgba(255,150,90," + (0.18 * sunA).toFixed(3) + ")");
+          sg.addColorStop(0, "rgba(255,196,120," + (0.22 * sunA).toFixed(3) + ")");
+          sg.addColorStop(0.35, "rgba(255,150,90," + (0.09 * sunA).toFixed(3) + ")");
           sg.addColorStop(1, "rgba(255,140,80,0)");
         }
         gradPut(sgKey, sg);
       }
       ctx.fillStyle = sg;
-      ctx.fillRect(sunX - 95, sunY - 95, 190, 190);
-      ctx.fillStyle = "rgba(255,224,170," + (0.95 * pal.sun).toFixed(3) + ")";
+      ctx.fillRect(sunX - 64, sunY - 64, 128, 128);
+      // 日轮压暗一档 + 暖色描边（保留）：盘面已让开航道，描边仍给盘面可读边界，
+      // 不与月亮的近白盘面混成同一种天体。
+      ctx.fillStyle = "rgba(255,214,150," + (0.88 * pal.sun).toFixed(3) + ")";
       ctx.beginPath();
-      ctx.arc(sunX, sunY, 20, 0, Math.PI * 2);
+      ctx.arc(sunX, sunY, 19, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "rgba(190,100,50," + (0.38 * pal.sun).toFixed(3) + ")";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 19, 0, Math.PI * 2);
+      ctx.stroke();
     }
     // 月亮（R6-2）：固定圆心 (W-MOON_X_FROM_RIGHT, MOON_Y)，不随 world/dist 漂移、无瞬移；
     // 与导出的判定常量同源（isMoonTap），画在哪判定就在哪。
@@ -714,14 +742,32 @@
     void decorated;
   }
 
+  // R7-5 每层松林有自己的地形带：带顶与树基线取同一函数、同一视差坐标
+  // u = x + world*factor，二者同速滚动、永不相对漂移。旧版基线写死 -14/-6，
+  // 与丘陵表面（-15..-45、视差 0.18）各走各的，树周期性浮空/被埋、近林与
+  // 地面线之间还露一条丘陵色缝。带体半透明压在丘陵上，树种进带顶 2px。
+  function forestGroundY(x, world, factor, GROUND, detailed) {
+    var u = x + world * factor;
+    return GROUND - (detailed ? 8 : 17)
+      + Math.sin(u / 190 + (detailed ? 2.1 : 0.6)) * (detailed ? 2.4 : 3)
+      + Math.sin(u / 71 + (detailed ? 0.4 : 1.9)) * 1.2;
+  }
   function drawForest(ctx, W, GROUND, world, factor, tile, trees, pal, t, detailed) {
     var color = detailed ? pal.forestNear : pal.forestFar;
-    var baseY = GROUND - (detailed ? 6 : 14); // R6-3 基线按深度上抬，不与障碍共用地面线
+    ctx.fillStyle = rgba(color, detailed ? 0.6 : 0.48);
+    ctx.beginPath();
+    ctx.moveTo(-20, GROUND + 2);
+    for (var gx = -20; gx <= W + 20; gx += 32)
+      ctx.lineTo(gx, forestGroundY(gx, world, factor, GROUND, detailed));
+    ctx.lineTo(W + 20, GROUND + 2);
+    ctx.closePath();
+    ctx.fill();
     eachTile(world, factor, tile, W, 90, function (tileX) {
       for (var i = 0; i < trees.length; i++) {
         var tr = trees[i], x = tileX + tr.x;
         if (x < -70 || x > W + 70) continue;
-        drawPine(ctx, x, baseY, tr.h, tr.w, color, pal, t, tr.phase, detailed, tr.decorated);
+        drawPine(ctx, x, forestGroundY(x, world, factor, GROUND, detailed) + 2,
+          tr.h, tr.w, color, pal, t, tr.phase, detailed, tr.decorated);
       }
     });
   }
@@ -776,8 +822,8 @@
     for (var wi = 0; wi < CABIN_WINS.length; wi++) {
       var wx = CABIN_WINS[wi], wy = -wallH + 12, ww = 15, wh = 16;
       fillEllipse(ctx, wx + ww / 2, wy + wh / 2, 20, 16,
-        "rgba(255,190,110," + (0.16 * flicker * pal.lamp).toFixed(3) + ")");
-      ctx.fillStyle = "rgba(255,214,138," + (0.95 * flicker).toFixed(3) + ")";
+        "rgba(255,190,110," + (0.11 * flicker * pal.lamp).toFixed(3) + ")");
+      ctx.fillStyle = "rgba(248,204,128," + (0.82 * flicker).toFixed(3) + ")"; // R6-3 窗光不再是背景最亮矩形
       ctx.fillRect(wx, wy, ww, wh);
       ctx.strokeStyle = "rgba(60,40,30,0.9)";
       ctx.lineWidth = 2;
@@ -819,6 +865,8 @@
       for (var i = 0; i < CABINS.length; i++) {
         var c = CABINS[i], x = tileX + c.x;
         if (x < -90 || x > W + 90) continue;
+        // 雪 mound 锚定基线：小屋不再悬在丘陵坡面上，底边有落点（R7-5 同族）
+        fillEllipse(ctx, x, GROUND - 8, 54 * c.s, 7 * c.s, rgba(pal.hill, 0.85));
         drawCabin(ctx, x, GROUND - 10, c.s, c.flip, pal, t, c.phase); // R6-3 小屋基线上抬
       }
     });
@@ -851,7 +899,7 @@
   }
 
   function drawLamp(ctx, x, GROUND, pal, t) {
-    var h = 88, topY = GROUND - h;
+    var h = 74, topY = GROUND - h; // R7-11 灯高 88→74，灯笼心 -72→-58 不再正压飞鸟中心 -70
     var flicker = lampFlicker(x, t, pal);
     // 光晕（先画，压在雾与林上、灯体之下）：渐变在原点建一次缓存，translate 到灯位复用，
     // flicker 量化到 0.04 步进作键，多盏灯/多帧共用同一渐变对象
@@ -860,11 +908,11 @@
       var gKey = "lamp|" + fq;
       var g = gradGet(ctx, gKey);
       if (!g) {
-        g = makeRadial(ctx, 0, 16, 3, 0, 16, 52, // R6-11 光晕心=灯笼玻璃心(topY+16)
-          "rgba(255,190,110," + (0.25 * fa).toFixed(3) + ")");
+        g = makeRadial(ctx, 0, 16, 3, 0, 16, 38, // R6-11 光晕心=灯笼玻璃心(topY+16)；R7-11 半径 52→38
+          "rgba(255,190,110," + (0.18 * fa).toFixed(3) + ")");
         if (hasStops(g)) {
-          g.addColorStop(0, "rgba(255,205,130," + (0.5 * fa).toFixed(3) + ")");
-          g.addColorStop(0.45, "rgba(255,180,100," + (0.18 * fa).toFixed(3) + ")");
+          g.addColorStop(0, "rgba(255,205,130," + (0.38 * fa).toFixed(3) + ")");
+          g.addColorStop(0.45, "rgba(255,180,100," + (0.13 * fa).toFixed(3) + ")");
           g.addColorStop(1, "rgba(255,180,100,0)");
         }
         gradPut(gKey, g);
@@ -872,7 +920,7 @@
       ctx.save();
       ctx.translate(x, topY);
       ctx.fillStyle = g;
-      ctx.fillRect(-52, -40, 104, 104);
+      ctx.fillRect(-38, -22, 76, 76);
       ctx.restore();
     }
     // 灯杆 + 底座 + 横档
@@ -944,34 +992,35 @@
         ctx.stroke();
       }
     });
-    // 栅栏（R6-3）：降高+降对比退到背景——横梁 GROUND-10/-4.5、柱顶 -14（原 -23/-12/-31
-    // 横穿玩家裙摆与腿、障碍下三分之一）；alpha 0.55 不与实体同档。玩家脚/裙摆(-14.8)之上无横梁。
-    var fenceColor = rgba(pal.fence, 0.55);
+    // 栅栏（R7-11）：R6-3 降过头成了脚踝高的花园边，双横梁 -10/-4.5 与跑道槽线
+    // +6/+18 在地面线上下夹成四条平行横线、两种速度相对滑动 = 条纹干扰。
+    // 现柱顶回 -22（读得出是栅栏）、只留一根横梁 -14、alpha 0.55→0.4 退到背景；
+    // 横梁在裙摆下缘(-14.8)之下、只压小腿后方，不横穿身体。雪堆 h≤22 不再吞栅栏。
+    var fenceColor = rgba(pal.fence, 0.4);
     ctx.fillStyle = fenceColor;
-    ctx.fillRect(-10, GROUND - 10, W + 20, 3);
-    ctx.fillRect(-10, GROUND - 4.5, W + 20, 3);
-    ctx.fillStyle = "rgba(255,255,255,0.35)";
-    ctx.fillRect(-10, GROUND - 11.2, W + 20, 1.4);
+    ctx.fillRect(-10, GROUND - 14, W + 20, 3);
+    ctx.fillStyle = "rgba(255,255,255,0.25)";
+    ctx.fillRect(-10, GROUND - 15.2, W + 20, 1.2);
     var firstPost = -mod(world * 0.8, FENCE_SPACING) - FENCE_SPACING;
     // 立柱与柱顶积雪各合并一条路径一次填充
     ctx.fillStyle = fenceColor;
     ctx.beginPath();
     for (var x = firstPost; x < W + FENCE_SPACING; x += FENCE_SPACING) {
       ctx.moveTo(x - 3.2, GROUND);
-      ctx.lineTo(x - 3.2, GROUND - 11);
-      ctx.lineTo(x, GROUND - 14);
-      ctx.lineTo(x + 3.2, GROUND - 11);
+      ctx.lineTo(x - 3.2, GROUND - 19);
+      ctx.lineTo(x, GROUND - 22);
+      ctx.lineTo(x + 3.2, GROUND - 19);
       ctx.lineTo(x + 3.2, GROUND);
       ctx.closePath();
     }
     ctx.fill();
-    ctx.fillStyle = rgba(pal.snowCap, 0.7);
+    ctx.fillStyle = rgba(pal.snowCap, 0.55);
     ctx.beginPath();
     for (var x2 = firstPost; x2 < W + FENCE_SPACING; x2 += FENCE_SPACING) {
-      ctx.moveTo(x2 - 4, GROUND - 10.5);
-      ctx.lineTo(x2, GROUND - 14.5);
-      ctx.lineTo(x2 + 4, GROUND - 10.5);
-      ctx.quadraticCurveTo(x2, GROUND - 8.8, x2 - 4, GROUND - 10.5);
+      ctx.moveTo(x2 - 4, GROUND - 18.5);
+      ctx.lineTo(x2, GROUND - 22.5);
+      ctx.lineTo(x2 + 4, GROUND - 18.5);
+      ctx.quadraticCurveTo(x2, GROUND - 16.8, x2 - 4, GROUND - 18.5);
       ctx.closePath();
     }
     ctx.fill();
@@ -1030,9 +1079,9 @@
     // 中景松林远层（0.3）→ 小屋（0.42）→ 雾 → 松林近层含圣诞树（0.5）
     drawForest(ctx, w, ground, world, 0.3, FOREST_FAR_TILE, FOREST_FAR, pal, time, false);
     drawCabins(ctx, w, ground, world, pal, time);
-    drawMist(ctx, w, ground, pal, 78, 0.65);
+    drawMist(ctx, w, ground, pal, 58, 0.5); // R6-4 雾带顶收到 -58，飞鸟中心 -70 不再泡在雾里
     drawForest(ctx, w, ground, world, 0.5, FOREST_NEAR_TILE, FOREST_NEAR, pal, time, true);
-    drawMist(ctx, w, ground, pal, 44, 1);
+    drawMist(ctx, w, ground, pal, 40, 0.8);
     // 近景（0.8）：雪堆 / 栅栏 / 路灯。opts.skipNearLayer 时跳过，集成方在 shake 内
     // 补画公开 drawNearLayer，使灯体与地面光池同抖对齐（R6-11）。
     var skipNear = !!(opts && typeof opts === "object" && (opts.skipNearLayer || opts.nearLayer === false));
@@ -1082,10 +1131,10 @@
       forEachLamp(world, w, function (lx) {
         if (lx < -80 || lx > w + 80) return;
         var flicker = lampFlicker(lx, time, pal);
-        fillEllipse(ctx, lx, poolY, 58, Math.max(7, depth * 0.11),
-          "rgba(255,196,120," + (0.2 * flicker).toFixed(3) + ")");
-        fillEllipse(ctx, lx, poolY, 32, Math.max(4.5, depth * 0.07),
-          "rgba(255,214,150," + (0.2 * flicker).toFixed(3) + ")");
+        fillEllipse(ctx, lx, poolY, 44, Math.max(6, depth * 0.09),
+          "rgba(255,196,120," + (0.16 * flicker).toFixed(3) + ")");
+        fillEllipse(ctx, lx, poolY, 24, Math.max(4, depth * 0.06),
+          "rgba(255,214,150," + (0.14 * flicker).toFixed(3) + ")");
       });
     }
 
@@ -1095,19 +1144,21 @@
       for (var i = 0; i < clumpCount; i++) {
         var c = CLUMPS[i], x = tileX + c.x;
         if (x < -50 || x > w + 50) continue;
-        var y = ground + 6 + c.fy * (depth - 12);
+        var y = ground + 15 + c.fy * Math.max(8, depth - 24); // R7-6 冰斑/雪团下移，落点带让空
         var rx = c.rx * (0.6 + c.fy * 0.7);
         fillEllipse(ctx, x, y, rx, rx * 0.16,
-          c.ice ? rgba(pal.edge, 0.16) : "rgba(255,255,255,0.28)");
+          c.ice ? rgba(pal.edge, 0.13) : "rgba(255,255,255,0.2)");
       }
     });
 
-    // 跑道压痕（R6-14 贴脚）：槽线 ground+6/+18、脚印 laneY=ground+12 交替 ±3.5、
-    // 虚线走 laneY 中线——原 +30/+54/+42 在脚下 42px 像别人的脚印。depth 很浅时等比收缩。
+    // 跑道压痕（R7-6 地面带减负）：GROUND..+30 带里原有双槽线+中心虚线+脚印
+    // 三套周期纹理叠摩尔纹，落点影是最淡最小的那个。现删中心虚线、槽线
+    // alpha 0.32→0.14 线宽 3→2.2、脚印间距 58→72 且 alpha 0.45→0.32，
+    // 带内只剩「淡槽线 + 疏脚印」，落点影（sprites 侧加深加大）成为带内最实的一团。
     var laneK = clamp(depth / 100, 0.35, 1);
     var laneY = ground + 12 * laneK;
-    ctx.strokeStyle = rgba(pal.groove, 0.32);
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = rgba(pal.groove, 0.14);
+    ctx.lineWidth = 2.2;
     ctx.lineCap = "round";
     ctx.beginPath(); // 双槽线合并一条路径一次描边
     ctx.moveTo(-10, ground + 6 * laneK);
@@ -1115,25 +1166,16 @@
     ctx.moveTo(-10, ground + 18 * laneK);
     ctx.lineTo(w + 10, ground + 18 * laneK);
     ctx.stroke();
-    ctx.strokeStyle = rgba(pal.groove, 0.3);
-    ctx.lineWidth = 3;
-    var dashFirst = -mod(world, 76) - 76;
-    ctx.beginPath(); // 全部虚线段合并一条路径一次描边
-    for (var dx = dashFirst; dx < w + 76; dx += 76) {
-      ctx.moveTo(dx, laneY);
-      ctx.lineTo(dx + 36, laneY);
-    }
-    ctx.stroke();
-    var stepFirst = -mod(world, 58) - 58;
-    var stepIndex = Math.floor(world / 58);
-    for (var sx = stepFirst, si = 0; sx < w + 58; sx += 58, si++) {
+    var stepFirst = -mod(world, 72) - 72;
+    var stepIndex = Math.floor(world / 72);
+    for (var sx = stepFirst, si = 0; sx < w + 72; sx += 72, si++) {
       var leftFoot = (stepIndex + si) % 2 === 0;
       var fy = laneY + (leftFoot ? -3.5 : 3.5) * laneK;
       ctx.save();
       ctx.translate(sx, fy);
       ctx.rotate(leftFoot ? -0.14 : 0.14);
-      fillEllipse(ctx, 0, 1.6, 9.5, 3.6, "rgba(255,255,255,0.4)"); // 压痕下缘反光
-      fillEllipse(ctx, 0, 0, 9.5, 3.6, rgba(pal.groove, 0.45));
+      fillEllipse(ctx, 0, 1.6, 8.5, 3.2, "rgba(255,255,255,0.25)"); // 压痕下缘反光
+      fillEllipse(ctx, 0, 0, 8.5, 3.2, rgba(pal.groove, 0.32));
       ctx.restore();
     }
 
@@ -1141,9 +1183,9 @@
     var hlKey = "hl|" + Math.round(ground) + "|" + Math.round(depth * 4);
     var hl = gradGet(ctx, hlKey);
     if (!hl) {
-      hl = makeLinear(ctx, 0, ground, 0, ground + depth * 0.26, "rgba(255,255,255,0.28)");
+      hl = makeLinear(ctx, 0, ground, 0, ground + depth * 0.26, "rgba(255,255,255,0.2)");
       if (hasStops(hl)) {
-        hl.addColorStop(0, "rgba(255,255,255,0.55)");
+        hl.addColorStop(0, "rgba(255,255,255,0.38)"); // R7-6 上沿高光压一档，不与落点影抢
         hl.addColorStop(1, "rgba(255,255,255,0)");
       }
       gradPut(hlKey, hl);
@@ -1160,7 +1202,7 @@
         var tw = Math.sin(time * 3.1 + s.phase);
         if (tw < 0.25) continue;
         var a = tw * tw * tw * 0.9;
-        var y = ground + 5 + s.fy * (depth - 10);
+        var y = ground + 11 + s.fy * Math.max(8, depth - 18); // R7-6 雪粒闪点下移出落点带
         var r = 0.8 + s.fy * 1.5;
         if (s.cross && tw > 0.88) {
           sparkle(ctx, x, y, r * 3.4, whiteA(a));
@@ -1243,7 +1285,7 @@
     moonCenter: moonCenter,
     isMoonTap: isMoonTap,
     // R6-11 路灯几何（灯体/光池共用，集成方对齐校验用）
-    LAMP: { spacing: LAMP_SPACING, offset: LAMP_OFFSET, parallax: 0.8, poolRx: 58 },
+    LAMP: { spacing: LAMP_SPACING, offset: LAMP_OFFSET, parallax: 0.8, poolRx: 44 },
   };
   global.ArisuScenery = api;
 

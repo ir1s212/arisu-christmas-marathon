@@ -13,7 +13,8 @@
  *          bestCombo: bestCombo,
  *          milestones: milestonesHit.size,
  *          finished: d >= 4219,
- *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-9 成就；缺失不解锁）
+ *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（进 totals.totalDrinks，
+ *                                       //   drinks-total-50 累计成就；缺失按 0 计）
  *          skateSmashes: skateSmashRun, // 本局轮滑碾碎障碍数（skate-5 成就；缺失不解锁）
  *          endlessDist: d,              // 无尽局总距离（含 4219 前段；endless-6000 成就，
  *                                       //   缺失时回退用 dist 判定，dist 本就是含无尽的总距离）
@@ -31,6 +32,9 @@
  *          runCoins: coins,             // 全程金币（只更新 bestCoins）
  *          bestCombo: bestCombo,        // 全程最高连击（R12：只更新 totals.bestCombo，
  *                                       //   不判 combo 单局成就；也可传 runBestCombo）
+ *          drinks: drinksEndlessDelta,  // 无尽段增量瓶数（只进 totalDrinks 累计，
+ *                                       //   不判单局成就；app 不传则无尽段瓶数不计，
+ *                                       //   累计只算 4219 前段——要全程口径须传增量）
  *          endlessDist: d,              // 全程距离（判 endless-6000、更新 bestDist）
  *          countRun: false,
  *        });
@@ -66,7 +70,7 @@
  *      每次 gameOver 后再调一次即可刷新。样式走 .ach-* 类名，可在 style.css 覆盖。
  *
  * 持久化：localStorage key "arisu-marathon-achievements"，
- * 存 { unlocked: {id: 解锁时间戳}, totals: {runs, totalDist, totalCoins, bestDist, bestCoins, bestCombo} }，
+ * 存 { unlocked: {id: 解锁时间戳}, totals: {runs, totalDist, totalCoins, totalDrinks, bestDist, bestCoins, bestCombo} }，
  * 与游戏存档 "arisu-marathon" 互不干扰。loadAchievements() 返回合并后的完整状态。
  */
 (function (global) {
@@ -87,31 +91,37 @@
     { id: "dist-2000",     icon: "🥉", name: "铜牌跑者",     desc: "单局跑出 2000 米",            points: 25,  test: (s) => s.dist >= 2000 },
     { id: "dist-3000",     icon: "🥈", name: "银牌跑者",     desc: "单局跑出 3000 米",            points: 25,  test: (s) => s.dist >= 3000 },
     { id: "finish",        icon: "🥇", name: "全程完赛",     desc: "跑满 4219 米，传说中的冒险者", points: 25,  test: (s) => s.dist >= 4219 || s.finished === true },
-    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局收集 50 枚金币",          points: 10,  test: (s) => s.coins >= 50 },
-    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局收集 100 枚金币",         points: 25,  test: (s) => s.coins >= 100 },
+    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局（4219 米前）收集 50 枚金币",          points: 10,  test: (s) => s.coins >= 50 },
+    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局（4219 米前）收集 100 枚金币",         points: 25,  test: (s) => s.coins >= 100 },
     // T8：250 实测达成率 0%（完赛者金币 P90 188），门槛降到 200；id 同步改名，
     // 旧 coins-250 解锁记录迁移到 coins-200（拿到 250 必然拿到 200），
     // 更旧的 coins-150 迁移到 coins-100（同理），见 loadAchievements 迁移表。
-    { id: "coins-200",     icon: "💎", name: "金币收藏家",   desc: "单局收集 200 枚金币",         points: 25,  test: (s) => s.coins >= 200 },
+    { id: "coins-200",     icon: "💎", name: "金币收藏家",   desc: "单局（4219 米前）收集 200 枚金币",         points: 25,  test: (s) => s.coins >= 200 },
     { id: "no-hit-1000",   icon: "🕊️", name: "毫发无伤",     desc: "零撞击跑出 1000 米",          points: 25,  test: (s) => s.hits === 0 && s.dist >= 1000 },
     { id: "no-hit-2000",   icon: "🦌", name: "踏雪无痕",     desc: "零撞击跑出 2000 米",          points: 25,  test: (s) => s.hits === 0 && s.dist >= 2000 },
     { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              points: 75,  test: (s) => s.hits === 0 && s.dist >= 4219 },
-    { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局擦身连击达到 x5",         points: 10,  test: (s) => (s.bestCombo || 0) >= 5 },
+    { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局（4219 米前）擦身连击达到 x5",         points: 10,  test: (s) => (s.bestCombo || 0) >= 5 },
     // U3：x10 无头 bot 160 局 0 次达成（最高 x8），门槛降到 x8 仍是稀有；
     // 旧 combo-10 解锁记录迁移到 combo-8（拿到 x10 必然拿到 x8）。
-    { id: "combo-8",       icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x8",         points: 25,  test: (s) => (s.bestCombo || 0) >= 8 },
+    { id: "combo-8",       icon: "🔥", name: "擦身大师",     desc: "单局（4219 米前）擦身连击达到 x8",         points: 25,  test: (s) => (s.bestCombo || 0) >= 8 },
     // T8：3 箱在 2000 米与 dist-2000 同帧解锁（纯重复）；改 5 箱 = 跑到 3600 米
     // 开满前五箱，与 dist 系列错开。旧 chests-3/chests-4 门槛低于 5，不迁移升格。
     { id: "chests-5",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 5 个里程碑宝箱（跑到 3600 米）", points: 25, test: (s) => (s.milestones || 0) >= 5 },
-    // S12/T8：需 app 传 stats.drinks / stats.skateSmashes；字段缺失（undefined）绝不解锁。
-    // drinks 门槛 5→8→10→11→9（W2：11 是保底 4 时代的账；保底改 5 又加
-    // >80% 待命后供给下移，现行完赛者喝瓶中位 8，≥11 达成完美档只剩 10.3%、
-    // 升级档 16.6%/12.9%，越升级越难。门槛按现行供给重定为中位 +1 的 9 瓶）。
-    // 迁移只走门槛降低方向（见迁移表注释）：旧 drinks-10/11 必然喝过 ≥9，
-    // 迁移到 drinks-9 且不重复发分；drinks-5/8 没做到 9，不升格兑换，
-    // 墙面不许挂没做到的事。
-    { id: "drinks-9",      icon: "🥤", name: "补给达人",     desc: "单局喝掉 9 瓶能量饮料",        points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 9 },
-    { id: "skate-5",       icon: "🛼", name: "轮滑碾压者",   desc: "单局用轮滑碾碎 5 个障碍",      points: 25,  test: (s) => s.skateSmashes !== undefined && s.skateSmashes >= 5 },
+    // S12/T8：需 app 传 stats.skateSmashes；字段缺失（undefined）绝不解锁。
+    // X2 drinks 改累计口径（单局门槛无解，探针：现行 sim 6000 局/档、完赛者中
+    // 单局 ≥9 达成率无升级完美 43.7%/撞击率 0.10 档 66.1%，耐6速3幸3 完美
+    // 30.2%，满级完美只剩 19.0%——中位随构筑 5→9 漂移，任一单局门槛必然
+    // 一头附赠一头惩罚养成：≥10 无升级完美 23.1% 但满级完美 13.2%，≥11
+    // 10.1%/8.8%，越升级越难、越挨撞越容易。评审建议改累计，与养成同向）。
+    // 累计 50 瓶依据（同探针全局均瓶/局 → 攒满局数）：无升级完美 8.31→6.0 局、
+    // 0.10 档 6.43→7.8 局，耐6速3幸3 完美 7.48→6.7 局，满级完美 5.72→8.7 局、
+    // 满级 0.10 档 6.90→7.2 局——各构筑 6–9 局攒满，与 runs-10 同节奏，
+    // 不是首局附赠（单局上限远不到 50），升级也不再被惩罚。
+    // 迁移不升格：旧 drinks-5/8/9/10/11 都是单局口径，做到单局 9 瓶证明不了
+    // 累计喝过 50 瓶（历史无 totalDrinks 记录可查），一律不兑换 drinks-total-50，
+    // 积分已发不追回，墙面等累计真到 50 再亮（见迁移表注释）。
+    { id: "drinks-total-50", icon: "🥤", name: "补给达人", desc: "累计喝掉 50 瓶能量饮料",      points: 25,  test: (s, t) => t.totalDrinks >= 50 },
+    { id: "skate-5",       icon: "🛼", name: "轮滑碾压者",   desc: "单局（4219 米前）用轮滑碾碎 5 个障碍",      points: 25,  test: (s) => s.skateSmashes !== undefined && s.skateSmashes >= 5 },
     // T8 新增：无尽/用时跟上新系统。endlessDist 缺失回退 dist（dist 含无尽段）；
     // finishTimeSec 缺失/非正数绝不解锁，且必须真完赛（finished 或 dist>=4219）。
     // speed 门槛 120→105→100 秒（V2：<105 无升级完赛者达成 95.4% 仍是附赠；
@@ -141,7 +151,7 @@
   function emptyState() {
     // pendingAppliedId：最近一份已合并进 totals 并落盘的 pendingTotals id，
     // 防 pending key 清除失败时下次重复合并（R1 幂等）
-    return { unlocked: {}, totals: { runs: 0, totalDist: 0, totalCoins: 0, bestDist: 0, bestCoins: 0, bestCombo: 0 }, pendingAppliedId: "" };
+    return { unlocked: {}, totals: { runs: 0, totalDist: 0, totalCoins: 0, totalDrinks: 0, bestDist: 0, bestCoins: 0, bestCombo: 0 }, pendingAppliedId: "" };
   }
 
   // ---- R1 pendingTotals：未落盘的 totals 增量 ----
@@ -156,19 +166,21 @@
       runs: clampNum(raw.runs, 999999),
       totalDist: clampNum(raw.totalDist, 999999999),
       totalCoins: clampNum(raw.totalCoins, 999999999),
+      totalDrinks: clampNum(raw.totalDrinks, 999999999),
       bestDist: clampNum(raw.bestDist, 999999),
       bestCoins: clampNum(raw.bestCoins, 999999),
       bestCombo: clampNum(raw.bestCombo, 999999),
     };
   }
   function mergeDelta(a, b) {
-    const x = sanitizeDelta(a) || { runs: 0, totalDist: 0, totalCoins: 0, bestDist: 0, bestCoins: 0, bestCombo: 0 };
+    const x = sanitizeDelta(a) || { runs: 0, totalDist: 0, totalCoins: 0, totalDrinks: 0, bestDist: 0, bestCoins: 0, bestCombo: 0 };
     const y = sanitizeDelta(b);
     if (!y) return x;
     return {
       runs: clampNum(x.runs + y.runs, 999999),
       totalDist: clampNum(x.totalDist + y.totalDist, 999999999),
       totalCoins: clampNum(x.totalCoins + y.totalCoins, 999999999),
+      totalDrinks: clampNum(x.totalDrinks + y.totalDrinks, 999999999),
       bestDist: Math.max(x.bestDist, y.bestDist),
       bestCoins: Math.max(x.bestCoins, y.bestCoins),
       bestCombo: Math.max(x.bestCombo, y.bestCombo),
@@ -180,6 +192,7 @@
     t.runs = clampNum(t.runs + d.runs, 999999);
     t.totalDist = clampNum(t.totalDist + d.totalDist, 999999999);
     t.totalCoins = clampNum(t.totalCoins + d.totalCoins, 999999999);
+    t.totalDrinks = clampNum((t.totalDrinks || 0) + d.totalDrinks, 999999999);
     t.bestDist = Math.max(t.bestDist, d.bestDist);
     t.bestCoins = Math.max(t.bestCoins, d.bestCoins);
     t.bestCombo = Math.max(t.bestCombo, d.bestCombo);
@@ -231,9 +244,9 @@
               if (KNOWN_IDS[id] && isFinite(v) && v > 0) state.unlocked[id] = Math.floor(v);
             });
             // 旧档迁移（旧 id -> 新 id）：只迁门槛降低的（做到旧门槛必然做到
-            // 新门槛：coins-250->200、coins-150->100、combo-10->8、
-            // drinks-10/11->9，W2 门槛 11 降回 9 后旧持有者不丢墙面、不双发分）。
-            // 没做到新门槛的一律不迁移升格（V2）：drinks-5/8 不兑换 drinks-9、
+            // 新门槛：coins-250->200、coins-150->100、combo-10->8）。
+            // 没做到新门槛的一律不迁移升格（V2/X2）：drinks-5/8/9/10/11 单局
+            // 口径不兑换 drinks-total-50 累计口径（单局 9 瓶证明不了累计 50）、
             // speed-finish-120/105 不兑换 speed-finish-100、chests-3/4 不兑换
             // chests-5——积分已发不追回，但墙面不许挂没做到的事；旧 id 不在
             // 白名单里会被上面的清洗丢掉，达成新门槛时重新解锁。
@@ -241,7 +254,6 @@
             const LEGACY = {
               "coins-250": "coins-200", "coins-150": "coins-100",
               "combo-10": "combo-8",
-              "drinks-10": "drinks-9", "drinks-11": "drinks-9",
             };
             Object.keys(LEGACY).forEach((oldId) => {
               const v = Number(saved.unlocked[oldId]);
@@ -258,6 +270,7 @@
             state.totals.runs = clampNum(t.runs, 999999);
             state.totals.totalDist = clampNum(t.totalDist, 999999999);
             state.totals.totalCoins = clampNum(t.totalCoins, 999999999);
+            state.totals.totalDrinks = clampNum(t.totalDrinks, 999999999);
             state.totals.bestDist = clampNum(t.bestDist, 999999);
             state.totals.bestCoins = clampNum(t.bestCoins, 999999);
             state.totals.bestCombo = clampNum(t.bestCombo, 999999);
@@ -318,6 +331,9 @@
       runs: deltaMode ? 0 : 1,
       totalDist: s.dist,
       totalCoins: s.coins,
+      // totalDrinks 同口径：正常结算是本局瓶数，增量模式是无尽段增量瓶数
+      // （app 传了才计，缺失 0）；只进累计，单局判定侧 deltaMode 仍清 s.drinks
+      totalDrinks: s.drinks || 0,
       // bestDist 用全程距离（endlessDist 含 4219 前段）；bestCoins 用全程
       // 金币 runCoins，缺失时退回 coins；bestCombo 用全程值（R12）——
       // 三者都是候选值只升不降，增量模式也不会把纪录改小

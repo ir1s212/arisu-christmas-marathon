@@ -253,15 +253,18 @@
   }
   // 立刻掐掉所有已排音符（逐个 gain 快速淡出 + 提前 stop），尾巴只剩 ~0.08s
   function silenceScheduled() {
-    if (!ctx) { activeNodes = []; return; }
-    var now = ctx.currentTime;
-    activeNodes.forEach(function (n) {
-      try {
-        n.gain.gain.cancelScheduledValues(now);
-        n.gain.gain.setTargetAtTime(0.0001, now, 0.02);
-      } catch (e) {}
-      try { n.osc.stop(now + 0.08); } catch (e) {}
-    });
+    // 整段隔离：ctx.currentTime 等 getter 抛错也不许拖死 stop/start（T3）
+    try {
+      if (!ctx) { activeNodes = []; return; }
+      var now = ctx.currentTime;
+      activeNodes.forEach(function (n) {
+        try {
+          n.gain.gain.cancelScheduledValues(now);
+          n.gain.gain.setTargetAtTime(0.0001, now, 0.02);
+        } catch (e) {}
+        try { n.osc.stop(now + 0.08); } catch (e) {}
+      });
+    } catch (e) { /* 节点表照常清，免得坏节点反复毒害后续 start/stop */ }
     activeNodes = [];
   }
 
@@ -606,9 +609,13 @@
     try {
       muted = !!v;
       try { global.localStorage && global.localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch (e) {}
-      if (master && ctx) {
-        master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.03);
-      }
+      // 增益段单独隔离（S13/T3）：gain 抛错不许挡住下面取消静音的恢复，
+      // 更不许抛给调用方把按钮文案留在旧状态
+      try {
+        if (master && ctx) {
+          master.gain.setTargetAtTime(muted ? 0 : 1, ctx.currentTime, 0.03);
+        }
+      } catch (e) {}
       // 中途取消静音恢复音乐：本应播放（startMusic 过且未 stopMusic）但调度停了就续上；
       // 调度还在跑时上面恢复 gain 即可，无缝续听。
       if (!muted && wantPlaying && !playing) startMusic();
@@ -708,13 +715,15 @@
     resumeMusic: startMusic, // 取消静音时 app 可补调（等同 startMusic，防叠音已内置）
     fanfare: fanfare,       // 新增：里程碑 fanfare() / 完赛 fanfare("finish")
     arpeggio: arpeggio,     // 新增：拾取 arpeggio(combo)
-    isPlaying: function () { return playing; },
-    isMuted: function () { return muted; },
+    // 查询类入口同样永不抛错（S13/T3）：app 在初始化/结算路径裸调用
+    // isMuted/getContext，音频是装饰，不许吃启动、不许吃结算
+    isPlaying: function () { try { return playing; } catch (e) { return false; } },
+    isMuted: function () { try { return muted; } catch (e) { return false; } },
     // 共享唯一的 AudioContext 给 app beep 用（懒创建，失败 null）；接
     // ctx.destination 不受音乐静音影响，接 getDestination() 跟随静音。
-    getContext: function () { return ensureContext() ? ctx : null; },
-    getDestination: function () { return ensureContext() ? master : null; },
-    currentSong: function () { return SONGS[songIdx].title; }
+    getContext: function () { try { return ensureContext() ? ctx : null; } catch (e) { return null; } },
+    getDestination: function () { try { return ensureContext() ? master : null; } catch (e) { return null; } },
+    currentSong: function () { try { return SONGS[songIdx].title; } catch (e) { return ""; } }
   };
 
   global.ArisuMusic = api;

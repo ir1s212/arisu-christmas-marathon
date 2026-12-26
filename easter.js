@@ -34,8 +34,26 @@
  * 5) update(dt) 末尾（updateHud() 前）加：
  *      eggs.update(dt, { dist, coins, running, player });
  * 6) draw() 里 ctx.restore() 之后、雪花绘制之前加：
- *      eggs.draw(ctx, { dist, player, running, W, H, GROUND });
+ *      eggs.draw(ctx, { dist, player, running, W, H, GROUND,
+ *                       halo: { x, y }, reducedMotion });
+ *    halo 是真实光环中心锚点（画布坐标）：彩虹光环直接画在锚点上，
+ *    player 传真实坐标即可，不要再传 y 平移过的 player 副本（旧对位
+ *    补偿已不需要；传了也不会双重偏移——有锚点时不看 player.y）。
+ *    彩虹环与精灵光环同形（27×7 圆角矩形环）同位、整圈盖住绿环，
+ *    不再是椭圆套矩形的双圈；emoji 回退光环是椭圆时传
+ *    haloShape: "ellipse"（或 halo: {x, y, shape: "ellipse"}）切同形椭圆。
+ *    不传 halo 时回退旧口径 player.y-76-bob（emoji 跑者光环位，椭圆）。
+ *    reducedMotion: true 时彩虹改静态单色、无星尘公转、陪跑队中立
+ *    静姿不蹦、横幅不淡入淡出、彩纸减量——是设计过的静态帧，
+ *    不是把动画某一帧钉死（R7-1/R7-8）。update 的 state 也可带
+ *    reducedMotion，burst 减量据此（draw 同步亦可）。
+ *    flashActive: flashT > 0 可选传：明确为 false 时横幅上移占 flash
+ *    槽位（完全让开飞鸟航道）；true/不传则横幅紧凑排在 flash 之下，
+ *    宽 ≤78% 舞台、高收紧，底边不切飞鸟上半身（R6-8）。
  *    gameOver() 里加：                  eggs.onGameOver(d);
+ *    点月亮转发：eggs.onCanvasTap(x, y, W, { tapX, tapY, dist })——
+ *    判定走 ArisuScenery.isMoonTap(W, tapX, tapY, dist) 单一真相
+ *    （tapX/tapY 为真实点按坐标；dist 不传则用 update 同步的距离）。
  *
  * 键盘彩蛋（Konami / 输入 arisu）由本文件自己监听，不用集成方转发；
  * 触屏端可用 eggs.onInput("jump" | "duck" | "up" | "down" | ...) 喂序列。
@@ -84,6 +102,125 @@
     return n;
   }
 
+  // ---- 陪跑队简单矢量（不再用 emoji 贴纸：字形内边距各平台不同、
+  // 与矢量精灵同屏风格断层；sprites 的雪人未导出，只能借 drawObstacle
+  // 假障碍调用，故这里自绘一版同规格的简单矢量，自包含不耦合）----
+  function ellPath(ctx, x, y, rx, ry, rot) {
+    ctx.beginPath();
+    if (ctx.ellipse) ctx.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2);
+    else { // 老浏览器无 ellipse：变换下建路径，restore 后填充/描边不变形
+      ctx.save();
+      try {
+        ctx.translate(x, y); ctx.rotate(rot || 0); ctx.scale(1, ry / rx);
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      } finally { ctx.restore(); }
+    }
+  }
+  function fillEll(ctx, x, y, rx, ry, fill, stroke, lw, rot) {
+    ellPath(ctx, x, y, rx, ry, rot);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.2; ctx.stroke(); }
+  }
+  function seg(ctx, x1, y1, x2, y2, color, lw) {
+    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  function poly(ctx, pts, fill, stroke, lw) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) {
+      ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.1; ctx.lineJoin = "round"; ctx.stroke();
+    }
+  }
+  // 雪人：设计高 46、宽约 31，朝右（行进方向），cx/groundY 为落点中心
+  function drawSnowmanVector(ctx, cx, groundY, h, now, reduced) {
+    var s = h / 46, wave = reduced ? 0 : Math.sin(now * 6) * 1.6;
+    ctx.save();
+    try {
+      ctx.translate(cx, groundY); ctx.scale(s, s);
+      fillEll(ctx, 0, -1, 13, 2.6, "rgba(30,50,80,.18)");
+      seg(ctx, -7, -24, -16, -30 + wave, "#6e4525", 2.4);       // 树枝臂（身后）
+      seg(ctx, -13.5, -28.4 + wave, -17.5, -32.5 + wave, "#6e4525", 1.7);
+      seg(ctx, 7, -24, 15, -19 - wave * 0.6, "#6e4525", 2.4);
+      fillEll(ctx, 0, -10.5, 10.5, 10.5, "#f6fbff", "#9db9d4", 1.3);
+      fillEll(ctx, 0, -23.5, 8, 8, "#f6fbff", "#9db9d4", 1.3);
+      poly(ctx, [[-5, -28], [-13, -25 + wave * 0.5], [-12, -21], [-4, -24]],
+        "#d63a44", "#a02a34", 1);                                // 围巾尾向后飘
+      fillEll(ctx, 1, -34, 6.2, 6.2, "#f6fbff", "#9db9d4", 1.3); // 头（微前倾）
+      fillEll(ctx, 0.5, -29.5, 7, 2.6, "#d63a44", "#a02a34", 1); // 围巾带
+      fillEll(ctx, 0, -26, 1.1, 1.1, "#2c3440");
+      fillEll(ctx, 0, -21, 1.1, 1.1, "#2c3440");
+      fillEll(ctx, 1, -38.4, 6.3, 3.4, "#2a9d8f");               // 毛线帽
+      fillEll(ctx, 1, -37.4, 6.5, 1.7, "#1f7a6e");
+      fillEll(ctx, 1, -42.2, 2.2, 2.2, "#ffffff", "#c9d8e8", 1);  // 帽球
+      fillEll(ctx, 2, -35.2, 0.75, 0.75, "#2c3440");             // 眼
+      fillEll(ctx, 5.2, -35, 0.75, 0.75, "#2c3440");
+      fillEll(ctx, 1.4, -32.4, 1.8, 1.1, "rgba(255,150,170,.55)"); // 腮红
+      poly(ctx, [[6.4, -34.8], [15, -33.2], [6.2, -32.4]],
+        "#f28c28", "#c96a12", 1);                                // 胡萝卜鼻朝右
+    } finally { ctx.restore(); }
+  }
+  // 驯鹿：设计宽 48（x -22..26）、高约 50，朝右，红鼻子位置精确可控。
+  // reduced 时 swing=0 中立站姿（设计过的静态帧），不是 sin 任意相位钉死（R7-8）
+  function drawReindeerVector(ctx, cx, groundY, w, now, reduced) {
+    var s = w / 48, swing = reduced ? 0 : Math.sin(now * 9);
+    ctx.save();
+    try {
+      ctx.translate(cx, groundY); ctx.scale(s, s);
+      fillEll(ctx, 0, -1, 18, 2.8, "rgba(30,50,80,.18)");
+      // 远侧腿（暗、反相）→ 尾 → 身 → 近侧腿
+      seg(ctx, -11, -20, -13 - swing * 2, -11, "#8a5a33", 3.6);
+      seg(ctx, -13 - swing * 2, -11, -14 + swing * 5, -1 - Math.max(0, swing) * 4, "#8a5a33", 3);
+      seg(ctx, 8, -20, 10 + swing * 2, -11, "#8a5a33", 3.6);
+      seg(ctx, 10 + swing * 2, -11, 11 - swing * 5, -1 - Math.max(0, -swing) * 4, "#8a5a33", 3);
+      poly(ctx, [[-15, -31], [-21, -27.5], [-15, -24]], "#e8c9a0", "#7c4f27", 1.1);
+      seg(ctx, 15, -41, 13, -47, "#5d3c1e", 2);                  // 远侧鹿角
+      fillEll(ctx, -2, -26, 14.5, 8.5, "#b07a45", "#7c4f27", 1.3, -0.05);
+      fillEll(ctx, -9, -29, 2, 1.5, "rgba(255,240,220,.8)");      // 臀部斑点
+      fillEll(ctx, -5, -25.5, 1.6, 1.2, "rgba(255,240,220,.8)");
+      seg(ctx, -11, -20, -13 + swing * 2, -11, "#b07a45", 4);
+      seg(ctx, -13 + swing * 2, -11, -14 - swing * 5, -1 - Math.max(0, -swing) * 4, "#b07a45", 3.2);
+      seg(ctx, 8, -20, 10 - swing * 2, -11, "#b07a45", 4);
+      seg(ctx, 10 - swing * 2, -11, 11 + swing * 5, -1 - Math.max(0, swing) * 4, "#b07a45", 3.2);
+      poly(ctx, [[7, -31], [13, -38], [17, -35], [11, -25]],
+        "#b07a45", "#7c4f27", 1.2);                              // 脖子
+      poly(ctx, [[9, -32], [15, -29], [13, -25.5], [7.5, -28.5]],
+        "#d63a44", "#a02a34", 1);                                // 红项圈
+      fillEll(ctx, 12, -26.3, 2.2, 2.2, "#ffd94d", "#b8860b", 1); // 铃铛
+      seg(ctx, 13, -41, 9, -48, "#6e4525", 2.2);                 // 近侧鹿角+分叉
+      seg(ctx, 11, -44.5, 6.5, -45.5, "#6e4525", 1.8);
+      seg(ctx, 10, -46.5, 7, -49.5, "#6e4525", 1.8);
+      fillEll(ctx, 10.5, -38.5, 3, 1.6, "#8a5a33", null, 0, -0.5); // 耳
+      fillEll(ctx, 15, -37.5, 6, 4.6, "#b07a45", "#7c4f27", 1.2, 0.3); // 头
+      fillEll(ctx, 19.5, -35, 3.8, 2.9, "#e8c9a0", "#7c4f27", 1); // 口鼻
+      fillEll(ctx, 22.8, -36, 2.4, 2.4, "#e83a3a", "#a02a34", 1); // 红鼻子
+      fillEll(ctx, 22, -36.8, 0.8, 0.8, "rgba(255,255,255,.85)");
+      fillEll(ctx, 16.5, -38.5, 1, 1, "#2c3440");                // 眼
+      fillEll(ctx, 16.9, -38.9, 0.35, 0.35, "#ffffff");
+    } finally { ctx.restore(); }
+  }
+  // 圆角矩形路径（彩虹光环与精灵光环同形用；无 roundRect 时手拼弧）
+  function rrPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+    r = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.arc(x + w - r, y + r, r, -Math.PI / 2, 0);
+    ctx.lineTo(x + w, y + h - r); ctx.arc(x + w - r, y + h - r, r, 0, Math.PI / 2);
+    ctx.lineTo(x + r, y + h); ctx.arc(x + r, y + h - r, r, Math.PI / 2, Math.PI);
+    ctx.lineTo(x, y + r); ctx.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+    ctx.closePath();
+  }
+  // 四角星尘（替代 ✨ 字形）
+  function drawSparkle(ctx, x, y, r, color) {
+    var q = r * 0.28;
+    poly(ctx, [[x, y - r], [x + q, y - q], [x + r, y], [x + q, y + q],
+      [x, y + r], [x - q, y + q], [x - r, y], [x - q, y - q]], color);
+  }
+
   var instance = null; // 单例守卫：重复 init 不重复挂键盘监听、不双份触发
 
   function initEasterEggs(hooks) {
@@ -127,6 +264,7 @@
     var lastFrameAt = 0;       // 最近一次 update 心跳（暂停时 update 不被调用，心跳自然过期）
     var arisuUsedRun = false;  // arisu 耐力每局限 1 次
     var moonCoinsRun = 0;      // 月亮金币每局上限 12
+    var reducedKnown = false;  // 最近一次 update/draw 的 reducedMotion（burst 减量用，R7-1）
 
     function canReward() {
       // 主门控：集成方传的 isRunning hook（精确，无窗口）。
@@ -155,8 +293,11 @@
     }
 
     function burst(x, y, n, colors) {
+      // 减动效：彩纸减量 + 降速（R7-1），庆祝还在、满屏飞纸没了
+      if (reducedKnown) n = Math.max(6, Math.ceil(n * 0.35));
       for (var i = 0; i < n; i++) {
-        var a = Math.random() * Math.PI * 2, sp = 60 + Math.random() * 260;
+        var a = Math.random() * Math.PI * 2,
+          sp = (60 + Math.random() * 260) * (reducedKnown ? 0.55 : 1);
         particles.push({
           x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120,
           life: 0.9 + Math.random() * 0.9, t: 0,
@@ -300,11 +441,33 @@
       /* 触屏/按钮序列喂入（Konami 的触屏替代入口） */
       onInput: onInput,
 
-      /* 彩蛋 5：点月亮。集成方在 canvas pointerdown 时转发坐标（画布坐标系） */
-      onCanvasTap: function (x, y, W) {
+      /* 彩蛋 5：点月亮。集成方在 canvas pointerdown 时转发坐标（画布坐标系），
+         extra = { tapX, tapY, dist, moonX, moonY } 均可选。
+         判定单一真相 ArisuScenery.isMoonTap(W, tapX, tapY, dist)：圆形判定
+         r28 + 月面太淡（alpha<0.3）失效，画在哪判定就在哪，不再用旧矩形
+         死区。dist 优先 extra.dist，其次 update 同步的 lastDist。
+         scenery 缺失/无导出/抛错时回退同口径圆判定（圆心 W-70,56 r28），
+         且只认 x/y（旧 app 把坐标归一到判定区中心转发时仍成立）。 */
+      onCanvasTap: function (x, y, W, extra) {
         if (!canReward()) return; // 未开局/暂停点月亮不发金币（也不计数）
-        // 月亮在 draw() 里画于 (W-90, 58) 附近
-        if (Math.abs(x - (W - 70)) < 55 && y < 95) {
+        extra = isPlainObject(extra) ? extra : {};
+        var scenery = global.ArisuScenery;
+        var hit = false;
+        if (scenery && typeof scenery.isMoonTap === "function") {
+          var tx = isFinite(Number(extra.tapX)) && extra.tapX != null ? Number(extra.tapX) : x;
+          var ty = isFinite(Number(extra.tapY)) && extra.tapY != null ? Number(extra.tapY) : y;
+          var md = isFinite(Number(extra.dist)) && extra.dist != null
+            ? Number(extra.dist) : lastDist;
+          try { hit = !!scenery.isMoonTap(W, tx, ty, md); }
+          catch (e) {
+            var fdx = Number(x) - (Number(W) - 70), fdy = Number(y) - 56;
+            hit = isFinite(fdx) && isFinite(fdy) && fdx * fdx + fdy * fdy <= 28 * 28;
+          }
+        } else {
+          var dx = Number(x) - (Number(W) - 70), dy = Number(y) - 56;
+          hit = isFinite(dx) && isFinite(dy) && dx * dx + dy * dy <= 28 * 28;
+        }
+        if (hit) {
           moonTaps++; moonTapWindowT = 4;
           if (moonTaps >= 5) {
             moonTaps = 0;
@@ -312,7 +475,11 @@
             if (grant > 0) {
               moonCoinsRun += grant;
               addCoins(grant);
-              burst(W - 70, 55, 42, PARTY);
+              var bx = isFinite(Number(extra.moonX)) && extra.moonX != null
+                ? Number(extra.moonX) : Number(W) - 70;
+              var by = isFinite(Number(extra.moonY)) && extra.moonY != null
+                ? Number(extra.moonY) : 56;
+              burst(bx, by, 42, PARTY);
               if (!discover("moon", "月亮的礼物")) flash("🌕 月亮掉下 " + grant + " 枚金币！");
             } else {
               flash("🌕 月亮今晚已经送过礼物啦");
@@ -330,6 +497,7 @@
         dt = Number(dt);
         if (!isFinite(dt) || dt < 0) dt = 0;
         if (dt > 0.1) dt = 0.1;
+        if (typeof state.reducedMotion === "boolean") reducedKnown = state.reducedMotion;
         // 同步门控状态：state.running/paused 优先，心跳供 canReward 推断暂停
         if (typeof state.running === "boolean") runActive = state.running;
         if (typeof state.paused === "boolean") pausedNow = state.paused;
@@ -382,88 +550,112 @@
         }
       },
 
-      /* 每帧绘制：ctx + state = { dist, player, running, W, H, GROUND } */
+      /* 每帧绘制：ctx + state = { dist, player, running, W, H, GROUND,
+         halo: {x,y}, reducedMotion } */
       draw: function (ctx, state) {
         state = state || {};
         var W = state.W || 900, H = state.H || 360, GROUND = state.GROUND || H * 0.72;
         lastW = W;
         var player = state.player || { x: 130, y: GROUND, ducking: false, runPhase: 0 };
         var now = (typeof performance !== "undefined" ? performance.now() : Date.now()) / 1000;
+        var reduced = !!state.reducedMotion;
+        reducedKnown = reduced;
 
         // Q8：每处 save 都配 try/finally restore——绘制中途抛错（老浏览器
         // 缺 ellipse 等）也不许把 shadowBlur/alpha/transform 泄漏进后续帧。
-        // 彩虹光环：盖在原浅绿光环位置（player.y-76-bob，与 app.js 一致）
+        // 彩虹光环对齐（单一口径）：优先 state.halo 锚点，原样画在锚点
+        // 中心，不再叠加 bob、不再从 player.y 推算——app 旧版传的 y 平移
+        // player 副本因此不会双重偏移（陪跑队只用 player.x 也不受影响）。
+        // 无锚点才回退旧口径 player.y-76-bob（emoji 跑者光环位）。
+        // 形状同形（R7-2）：精灵光环是 27×7 圆角矩形环（sprites 同规格、
+        // 倾角 -0.03、四层描边 6.5/5.2/3.1/1.1），彩虹环照此几何整圈
+        // 盖住绿环只换色——旧椭圆 rx20/ry7.5 套矩形环是双圈，且下缘
+        // 多探 4px 进头发。emoji 回退光环为椭圆 rx17/ry6（app 同规格），
+        // haloShape:"ellipse" 时切椭圆同形。光环本体压头发是 sprites
+        // 锚点口径（判定顶约束），easter 侧不许再放大一圈雪上加霜。
         if (rainbowT > 0) {
+          var anchor = isPlainObject(state.halo)
+            && isFinite(Number(state.halo.x)) && isFinite(Number(state.halo.y))
+            ? { x: Number(state.halo.x), y: Number(state.halo.y) } : null;
           var bob = player.y >= GROUND && !player.ducking
             ? Math.abs(Math.sin(player.runPhase || 0)) * 7 : 0;
-          var hue = Math.floor((now * 160) % 360);
+          var hx = anchor ? anchor.x : player.x;
+          var hy = anchor ? anchor.y : player.y - 76 - bob;
+          var ellipseHalo = !anchor || state.haloShape === "ellipse"
+            || (isPlainObject(state.halo) && state.halo.shape === "ellipse");
+          // 减动效静态单色（R7-1）：色相钉在紫色、无辉光呼吸、无星尘；
+          // 正常时色相 100°/s（3.6s 一圈，原 160°/s 频闪感太强）
+          var hue = reduced ? 265 : Math.floor((now * 100) % 360);
           ctx.save();
           try {
-            ctx.strokeStyle = "hsl(" + hue + ", 90%, 65%)";
-            ctx.lineWidth = 6;
+            ctx.translate(hx, hy);
+            if (!ellipseHalo) ctx.rotate(-0.03);
+            var ringPath = function () {
+              if (ellipseHalo) ellPath(ctx, 0, 0, 17, 6);
+              else rrPath(ctx, -13.5, -3.5, 27, 7, 3.5);
+            };
             ctx.shadowColor = "hsl(" + hue + ", 90%, 65%)";
-            ctx.shadowBlur = 16;
-            ctx.beginPath();
-            if (ctx.ellipse) {
-              ctx.ellipse(player.x, player.y - 76 - bob, 20, 7.5, 0, 0, Math.PI * 2);
-            } else {
-              // ellipse 回退（Q8，与 app 光环同口径）：压扁的圆弧凑椭圆；
-              // 路径在变换下建成，restore 后描边线宽恢复均匀
-              ctx.save();
-              try {
-                ctx.translate(player.x, player.y - 76 - bob);
-                ctx.scale(1, 7.5 / 20);
-                ctx.arc(0, 0, 20, 0, Math.PI * 2);
-              } finally { ctx.restore(); }
-            }
-            ctx.stroke();
-            // 光环星尘
+            ctx.shadowBlur = reduced ? 0 : 12;
+            ringPath();
+            ctx.strokeStyle = "hsla(" + hue + ", 90%, 65%, " + (reduced ? 0.3 : 0.38) + ")";
+            ctx.lineWidth = ellipseHalo ? 7 : 6.5; ctx.stroke();   // 外辉光（同精灵规格）
             ctx.shadowBlur = 0;
-            ctx.font = "15px serif";
-            for (var i = 0; i < 5; i++) {
-              var a = now * 3 + i * (Math.PI * 2 / 5);
-              ctx.fillText("✨", player.x + Math.cos(a) * 34 - 7,
-                player.y - 58 - bob + Math.sin(a) * 16);
+            ringPath();
+            ctx.strokeStyle = "rgba(20,24,40,.55)";
+            ctx.lineWidth = ellipseHalo ? 7 : 5.2; ctx.stroke();   // 深衬边盖住绿环衬边
+            ringPath();
+            ctx.strokeStyle = "hsl(" + hue + ", 90%, 65%)";
+            ctx.lineWidth = ellipseHalo ? 4.6 : 3.6; ctx.stroke(); // 彩虹芯（略粗于绿芯 3.1/4，整圈覆盖）
+            ringPath();
+            ctx.strokeStyle = "rgba(255,255,255,.75)";
+            ctx.lineWidth = 1.1; ctx.stroke();                     // 高光芯
+            // 光环星尘：轨道收回光环平面（中心=锚点、rx23/ry5.5），
+            // 最低点 hy+5.5、星尖 ≤hy+8.7 只到发际——旧轨道中心 hy+11、
+            // ry16 把星尘甩到脸和肩膀上（R7-2）。减动效整组不画（R7-8：
+            // 装饰元素直接省略，不留冻结的五角星阵）。
+            if (!reduced) {
+              for (var i = 0; i < 5; i++) {
+                var a = now * 3 + i * (Math.PI * 2 / 5);
+                var front = 0.5 + 0.5 * Math.sin(a); // 轨道前侧星大、后侧星小
+                drawSparkle(ctx, Math.cos(a) * 23, Math.sin(a) * 5.5,
+                  2.2 + front * 1.1,
+                  "hsl(" + ((hue + i * 60) % 360) + ", 90%, 72%)");
+              }
             }
           } finally { ctx.restore(); }
         }
 
-        // 陪跑队排布（R5-7）：玩家字形占 player.x-26..+26，身后可用宽
-        // 竖屏（player.x=100）只有约 74px、横屏（130）约 104px。旧排布
-        // 驯鹿 max(2, player.x-128) 两种模式都 x=2 贴死左边缘、与雪人
-        // 字形重叠 12px。改按槽位从玩家往左排：雪人贴玩家身后、驯鹿在
-        // 雪人外侧，字形盒互不重叠（留 2px 搭边，emoji 本身有内边距）；
-        // 双人同场竖屏缩号（驯鹿 38/雪人 30）才塞得下，单人保持原号
-        // 且不再贴边（竖屏单驯鹿 x=26、单雪人 x=36；横屏 56/66）。
+        // 陪跑队排布（R5-7 槽位，矢量版按包围盒宽排）：玩家占
+        // player.x-26..+26，槽位右缘贴 player.x-28 从玩家往左排：
+        // 雪人贴身后、驯鹿在雪人外侧，包围盒互不重叠（留 2px 间隙）。
+        // 双人同场竖屏（W<=560）缩号才塞得下：雪人宽 26/驯鹿宽 36，
+        // player.x=100 时雪人中心 59（46..72）、驯鹿中心 26（8..44）；
+        // 单人保持大号（雪人宽 32/驯鹿宽 46）且不贴边。
         // 半透明绘制：刚越过玩家的障碍从陪跑队后透出来，不被整块盖住。
         var bothCompanions = snowmanShown && reindeerT > 0;
-        var snowSize = bothCompanions && W <= 560 ? 30 : 36;
-        var deerSize = bothCompanions && W <= 560 ? 38 : 46;
-        var snowX = player.x - 28 - snowSize;
-        var deerX = snowmanShown ? snowX - deerSize + 2 : player.x - 28 - deerSize;
-        if (deerX < 6) deerX = 6; // 极窄兜底：宁可与雪人搭边也不出画
+        var narrow = bothCompanions && W <= 560;
+        var snowW = narrow ? 26 : 32, snowH = narrow ? 36 : 44;
+        var deerW = narrow ? 36 : 46;
+        var snowCx = player.x - 28 - snowW / 2;
+        var deerCx = snowmanShown
+          ? snowCx - snowW / 2 - 2 - deerW / 2
+          : player.x - 28 - deerW / 2;
+        if (deerCx < deerW / 2 + 4) deerCx = deerW / 2 + 4; // 极窄兜底：不出画
         // 雪人朋友（蹲伏彩蛋触发后本局常驻）：在玩家身后跟跑（身前会与
-        // 地面障碍同 emoji、同高度，余光里就是个障碍）。先画驯鹿再画
-        // 雪人，雪人在前层。
+        // 地面障碍同高，余光里就是个障碍）。先画驯鹿再画雪人，雪人在前层。
         if (reindeerT > 0) {
-          var rbob = Math.abs(Math.sin(now * 9)) * 9;
+          var rbob = reduced ? 0 : Math.abs(Math.sin(now * 9)) * 7;
           ctx.save();
           try {
-            ctx.globalAlpha = 0.9;
-            ctx.font = deerSize + "px serif";
-            ctx.fillText("🦌", deerX, GROUND - rbob);
-            ctx.fillStyle = "rgba(255,70,70,.9)";
-            ctx.beginPath();
-            ctx.arc(deerX + deerSize - 6, GROUND - rbob - deerSize * 0.74, 4.5, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.globalAlpha = 0.75; // R6-10：刚越过玩家的障碍能从陪跑队后透出来
+            drawReindeerVector(ctx, deerCx, GROUND - rbob, deerW, now, reduced);
           } finally { ctx.restore(); }
         }
         if (snowmanShown) {
           ctx.save();
           try {
-            ctx.globalAlpha = 0.9;
-            ctx.font = snowSize + "px serif";
-            ctx.fillText("⛄", snowX, GROUND);
+            ctx.globalAlpha = 0.75; // R6-10：刚越过玩家的障碍能从陪跑队后透出来
+            drawSnowmanVector(ctx, snowCx, GROUND, snowH, now, reduced);
           } finally { ctx.restore(); }
         }
 
@@ -477,16 +669,20 @@
           } finally { ctx.restore(); }
         });
 
-        // 横幅：淡入淡出。R5-8 三修：①位置不压 flash——按 app.js flash
-        // 同公式（flashY=max(12,40*ratio)、高 fs+26，ratio=W/cssW）算出
-        // flash 底边，横幅顶在其下 8px 起（竖屏约 y=115，旧 y=78 与
-        // flash 重叠 20 实际px）；cssW 优先 state.cssW，其次量 #game
-        // 画布，最后按模式估（竖屏 378/横屏 670）。②字号按实际像素
-        // 反算：标题目标实际约 20px、副标题约 12.5px（旧副标题竖屏
-        // 实际 10.8px 低于可读线，桌面又涨到 25px+）。③高度随字号收
-        // （竖屏约 79 逻辑px，旧 96 占舞台高 27%）。
+        // 横幅（R6-8 叠罗汉修）：旧版宽 min(560,W-32)（竖屏占舞台宽
+        // 94%）、高约 79 逻辑px，排在 flash 之下底边切飞鸟上半身。
+        // 新版三收：①宽 ≤78% 舞台（竖屏 437/560，右上月亮区也让开）；
+        // ②标题实际约 16.5px、副标题约 11.5px、内边距收到 13，
+        // 竖屏高约 54 逻辑px，flash 之下排时底边约 y=168 < 鸟顶约 170，
+        // 飞鸟全程可见；flash+横幅合计高约 102 逻辑px ≈ 舞台高 28%。
+        // ③state.flashActive 明确为 false 时横幅上移占 flash 槽位
+        // （互斥排队，航道全让）；true/不传按 flash 在场保守排其下。
+        // 长文案降字号适配（量宽后等比缩字，floor 0.62 倍），不再靠
+        // fillText maxWidth 横向压扁字形。减动效不淡入淡出、常亮（R7-1）。
+        // cssW 优先 state.cssW，其次量 #game 画布，最后按模式估。
         if (banner) {
-          var k = Math.min(1, banner.t / 0.35, (banner.dur - banner.t) / 0.5);
+          var k = reduced ? 1
+            : Math.min(1, banner.t / 0.35, (banner.dur - banner.t) / 0.5);
           var cssW = Number(state.cssW) > 0 ? Number(state.cssW) : 0;
           if (!cssW && typeof document !== "undefined" && document.getElementById) {
             var gameCanvas = document.getElementById("game");
@@ -495,27 +691,38 @@
           if (!cssW) cssW = W <= 560 ? 378 : 670;
           var ratio = W / Math.max(320, cssW);
           var flashFs = Math.min(34, 20 * ratio, Math.max(12, 15 * ratio));
-          var bannerY = Math.max(12, 40 * ratio) + flashFs + 26 + 8;
-          var bw = Math.min(560, W - 32);
-          var titlePx = Math.max(22, Math.min(30, Math.round(20 * ratio)));
-          var subPx = Math.max(15, Math.min(19, Math.round(12.5 * ratio)));
-          var bh = banner.sub ? titlePx + subPx + 30 : titlePx + 28;
+          var flashY = Math.max(12, 40 * ratio);
+          var bannerY = state.flashActive === false
+            ? flashY : flashY + flashFs + 26 + 6;
+          var bw = Math.min(520, W * 0.78, W - 32);
+          var titlePx = Math.max(20, Math.min(28, Math.round(16.5 * ratio)));
+          var subPx = Math.max(14, Math.min(18, Math.round(11.5 * ratio)));
+          var bh = banner.sub ? titlePx + subPx + 13 : titlePx + 16;
+          // 量宽降字号：返回能塞进 maxW 的字号（无 measureText 时原样）
+          var fitPx = function (text, px, bold, maxW) {
+            if (typeof ctx.measureText !== "function") return px;
+            ctx.font = (bold ? "bold " : "") + px + "px sans-serif";
+            var w = ctx.measureText(text).width;
+            if (!(w > maxW) || !(maxW > 0)) return px;
+            return Math.max(Math.round(px * 0.62), Math.floor(px * maxW / w));
+          };
           ctx.save();
           try {
-            ctx.globalAlpha = Math.max(0, k);
+            ctx.globalAlpha = Math.max(0, Math.min(1, k));
             ctx.fillStyle = "rgba(10,26,18,.72)";
-            ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(W / 2 - bw / 2, bannerY, bw, bh, 18);
-            else ctx.rect(W / 2 - bw / 2, bannerY, bw, bh);
+            rrPath(ctx, W / 2 - bw / 2, bannerY, bw, bh, 14);
             ctx.fill();
-            ctx.strokeStyle = "#ffd94d"; ctx.lineWidth = 3; ctx.stroke();
+            ctx.strokeStyle = "#ffd94d"; ctx.lineWidth = 2.5; ctx.stroke();
             ctx.textAlign = "center";
+            var tPx = fitPx(banner.text, titlePx, true, bw - 28);
             ctx.fillStyle = "#fff6d8";
-            ctx.font = "bold " + titlePx + "px sans-serif";
-            ctx.fillText(banner.text, W / 2, bannerY + titlePx + 10, bw - 24);
+            ctx.font = "bold " + tPx + "px sans-serif";
+            ctx.fillText(banner.text, W / 2,
+              bannerY + (banner.sub ? titlePx + 4 : bh / 2 + tPx * 0.36));
             if (banner.sub) {
-              ctx.fillStyle = "#cfe8d4"; ctx.font = subPx + "px sans-serif";
-              ctx.fillText(banner.sub, W / 2, bannerY + titlePx + subPx + 20, bw - 24);
+              var sPx = fitPx(banner.sub, subPx, false, bw - 28);
+              ctx.fillStyle = "#cfe8d4"; ctx.font = sPx + "px sans-serif";
+              ctx.fillText(banner.sub, W / 2, bannerY + titlePx + subPx + 8);
             }
           } finally { ctx.restore(); }
         }

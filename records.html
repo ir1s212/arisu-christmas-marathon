@@ -461,6 +461,9 @@ function fmtTime(s) {
 var save = { best: 0, points: 0, runs: 0, bestEndless: 0, bestTime: 0, up: { stamina: 0, speed: 0, luck: 0 } };
 try {
   var raw = JSON.parse(localStorage.getItem("arisu-marathon") || "{}");
+  // 存档为 "null"/数字/字符串等非对象时按空档处理（S12 同族：不靠
+  // raw.best 抛错进 catch 兜底，口径写明）；up 非对象同样忽略
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) raw = {};
   // clamp 与 app.js 存档载入段同口径（Q10）：best≤4219、points≤999999、
   // runs/bestEndless≤999999、bestTime≤99999；等级按各自上限钳，总等级封顶 23。
   // 两页改上限必须同步改，分享文案才不会和游戏内对不上。
@@ -470,7 +473,7 @@ try {
   save.bestEndless = Math.min(999999, num(raw.bestEndless));
   var bt = Number(raw.bestTime);
   save.bestTime = isFinite(bt) && bt > 0 ? Math.min(99999, bt) : 0;
-  if (raw.up) UPGRADES.forEach(function (u) { save.up[u.key] = Math.min(UP_MAX[u.key], num(raw.up[u.key])); });
+  if (raw.up && typeof raw.up === "object") UPGRADES.forEach(function (u) { save.up[u.key] = Math.min(UP_MAX[u.key], num(raw.up[u.key])); });
 } catch (e) {}
 
 var best = save.best;
@@ -544,9 +547,13 @@ document.getElementById("share-btn").addEventListener("click", function () {
     "，升级总等级 Lv." + totalLv + "！你能跑多远？\n" +
     location.href.replace(/records\.html.*$/, "");
   function done(ok) { btn.textContent = ok ? "已复制，去群里晒吧！" : "复制失败，长按战绩手动复制"; }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
-  } else done(false);
+  // writeText 可能同步抛错（权限/非安全上下文的旧实现），不只 reject：
+  // 同步抛也要落到失败文案，不许按钮毫无反应
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    } else done(false);
+  } catch (e) { done(false); }
 });
 </script>
 </body>
