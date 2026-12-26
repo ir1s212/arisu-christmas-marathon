@@ -13,9 +13,14 @@
  *      静音状态持久化在 localStorage "arisu-marathon-muted"（"1"/"0"），刷新不丢；
  *      app 初始化 soundOn 时应读 ArisuMusic.isMuted() 与之对齐，并把按钮文案同步。
  *      也可以用命名空间：ArisuMusic.start() / .stop() / .setMuted(v)。
- *      注意：开局静音时 app 若不调用 startMusic，中途取消静音本模块无从知道游戏在跑；
- *      推荐 app 无条件调用 startMusic()（静音由 master gain 控制），或取消静音时若
- *      running && !paused 补调一次 startMusic()。
+ *      静音时 startMusic 只记意图、不排无声振荡器；取消静音会自动续播，
+ *      app 无条件调用 startMusic() 即可，不用自己判静音。
+ *   5. 与 app beep 共用同一个 AudioContext（别再建第二个）：
+ *        const ctx = window.ArisuMusic && ArisuMusic.getContext();
+ *      getContext() 懒创建并返回本模块唯一的 ctx（失败返回 null）；
+ *      beep 直接接 ctx.destination 不受音乐静音影响，接
+ *      ArisuMusic.getDestination()（master gain）则跟随静音。
+ *      ctx 可能是 suspended，beep 前自行 ctx.resume()。
  *
  * 健壮性：本模块所有入口全包 try/catch——音频是装饰，任何异常都不许抛给调用方、
  * 不许打断游戏状态机。
@@ -70,9 +75,12 @@
   var nextNoteTime = 0;    // 下一个音符的 AudioContext 时间
   var activeNodes = [];    // 已排未结束的 {osc, gain, end}，stopMusic 时统一淡出，防尾巴拖长/叠音
 
+  // 本模块全程只建一个 AudioContext 并复用（stopMusic 不关 ctx，只停调度+
+  // 掐已排音符，恢复时不重建）；app 的 beep 应经 getContext() 共用这一个。
   function ensureContext() {
     try {
-      if (ctx && master) return true;
+      if (ctx && master && ctx.state !== "closed") return true;
+      if (ctx && ctx.state === "closed") { ctx = null; master = null; }
       var AC = global.AudioContext || global.webkitAudioContext;
       if (!AC) return false;
       ctx = new AC();
@@ -85,7 +93,10 @@
       filter.connect(ctx.destination);
       return true;
     } catch (e) {
-      ctx = null; master = null; // 构造失败不留半成品，下次 startMusic 可重试
+      // 构造中途失败：关掉半成品 ctx 再丢引用，否则泄漏一个 AudioContext
+      //（浏览器对同时存在的 context 数量有上限，泄漏几次音乐就再也起不来）
+      if (ctx) { try { ctx.close(); } catch (e2) {} }
+      ctx = null; master = null;
       return false;
     }
   }
@@ -210,6 +221,8 @@
     try {
       wantPlaying = true;
       if (playing) return;
+      // 静音开局不排一堆无声振荡器：只记意图，setMuted(false) 时自动续上
+      if (muted) { playing = false; return; }
       if (!ensureContext()) { playing = false; return; }
       if (ctx.state === "suspended") {
         var p = ctx.resume();
@@ -266,6 +279,10 @@
     resumeMusic: startMusic, // 取消静音时 app 可补调（等同 startMusic，防叠音已内置）
     isPlaying: function () { return playing; },
     isMuted: function () { return muted; },
+    // 共享唯一的 AudioContext 给 app beep 用（懒创建，失败 null）；接
+    // ctx.destination 不受音乐静音影响，接 getDestination() 跟随静音。
+    getContext: function () { return ensureContext() ? ctx : null; },
+    getDestination: function () { return ensureContext() ? master : null; },
     currentSong: function () { return SONGS[songIdx].title; }
   };
 

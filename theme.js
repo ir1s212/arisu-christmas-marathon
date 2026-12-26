@@ -21,8 +21,10 @@
     [0,    [43, 45, 92],   [122, 74, 110], [240, 150, 90],  0.25], // 黄昏：紫橙
     [800,  [10, 22, 38],   [18, 38, 63],   [26, 51, 80],    1.0],  // 夜晚：深蓝
     [1800, [6, 18, 34],    [10, 34, 52],   [16, 58, 64],    1.0],  // 极光夜：墨绿
-    [3000, [24, 34, 72],   [72, 70, 110],  [150, 110, 120], 0.45], // 黎明前：灰紫
-    [4219, [70, 110, 170], [240, 170, 130],[255, 214, 150], 0.0],  // 完赛黎明：金蓝
+    [3000, [24, 34, 72],   [64, 62, 102],  [128, 94, 108],  0.45], // 黎明前：灰紫（压暗）
+    // 完赛黎明：金蓝但整体压暗——旧版底色 #ffd696/中段 #f0aa82 太亮，
+    // 金币/雪花/道具 emoji 在 3000m 后全糊在背景里（视觉评审 10）
+    [4219, [52, 84, 140],  [176, 112, 104],[222, 164, 116], 0.0],
   ];
 
   function finiteOr(v, fallback) {
@@ -92,12 +94,22 @@
 
     if (sky.stars > 0.02) {
       var t = (typeof performance !== "undefined" ? performance.now() : 0) / 1000;
+      // 星星半径按实际缩放反压并封顶：W 是逻辑宽（900），桌面放大来自 ctx
+      // transform（cssW/900×DPR），旧版 r=3.0 逻辑px 在桌面直径达 9.4px 满天大圆点。
+      // k 随 transform scale 增大而缩小，半径再硬封顶 2.4 逻辑px；
+      // 手机 scale≈0.87 时 k≈0.98，竖屏星星基本不变。
+      var scale = 1;
+      try {
+        var m = ctx.getTransform && ctx.getTransform();
+        if (m && isFinite(m.a) && m.a > 0) scale = m.a;
+      } catch (e) {}
+      var k = Math.min(1, 0.85 / scale) * Math.min(1.6, Math.max(0.6, w / 900));
       ctx.fillStyle = "#ffffff";
       STARS.forEach(function (s) {
         var twinkle = 0.65 + 0.35 * Math.sin(t * 2 + s.phase);
         ctx.globalAlpha = sky.stars * twinkle;
         ctx.beginPath();
-        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+        ctx.arc(s.x * w, s.y * h, Math.min(2.4, s.r * k), 0, Math.PI * 2);
         ctx.fill();
       });
       ctx.globalAlpha = 1;

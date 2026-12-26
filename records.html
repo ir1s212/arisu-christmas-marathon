@@ -104,9 +104,9 @@
   .next-hint strong { color: var(--gold); }
 
   /* 升级 */
-  .upgrade-grid { display: flex; gap: 12px; flex-wrap: wrap; }
+  .upgrade-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .upgrade-card {
-    flex: 1 1 180px; text-align: left;
+    min-width: 0; text-align: left;
     background: linear-gradient(180deg, #16304f, var(--panel));
     border: 2px solid var(--line); border-radius: 16px; padding: 16px;
   }
@@ -152,6 +152,12 @@
     .stat .v { font-size: 22px; }
     .stat .k { font-size: 12px; white-space: nowrap; }
     .btn { font-size: 15px; padding: 13px 6px; }
+    /* 升级卡手机双列（R2-14）：前两张并排，第三张整行，不再单列堆三张拉长页面 */
+    .upgrade-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .upgrade-card { padding: 12px; }
+    .upgrade-card:last-child { grid-column: span 2; }
+    .upgrade-card .name { font-size: 15px; }
+    .upgrade-card .effect { font-size: 13px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .garland i { animation: none; }
@@ -193,7 +199,7 @@
     <button class="btn gold" id="share-btn" type="button">复制战绩，去群里晒</button>
   </div>
 
-  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱，4219 米即全程马拉松完赛。— Ir1s</footer>
+  <footer>里程碑宝箱共六个：500 / 1000 / 2000 / 3000 / 3600 / 4219 米各一个，4219 米即全程马拉松完赛。— Ir1s</footer>
 </main>
 
 <script>
@@ -207,11 +213,12 @@ var MEDALS = [
 ];
 var UPGRADES = [
   { key: "stamina", name: "💪 耐力", effect: function (lv) { return "耐力上限 <strong>" + (100 + lv * 15) + "</strong>（每级 +15）"; } },
-  { key: "speed",   name: "👟 速度", effect: function (lv) { return "全程速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18）"; } },
-  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具出现率 <strong>" + Math.round(Math.min(0.24, 0.14 + lv * 0.02) * 100) + "%</strong>（每级 +2%，上限 24%）"; } }
+  { key: "speed",   name: "👟 速度", effect: function (lv) { return "全程速度 <strong>" + (330 + lv * 18) + "</strong>（每级 +18），耐力消耗 <strong>-" + Math.min(20, lv * 4) + "%</strong>（每级 -4%，上限 -20%）"; } },
+  { key: "luck",    name: "🍀 幸运", effect: function (lv) { return "道具判定出现率 <strong>" + Math.round(Math.min(0.24, 0.14 + lv * 0.02) * 4 * 100) + "%</strong>（每 2.6 秒判定一次，每级 +8 个百分点，上限 96%）"; } }
 ];
 function num(v) { var n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; }
-function upgradeCost(lv) { return 30 + lv * 35; }
+function upgradeCost(lv) { return 30 + lv * 35 + lv * lv * 10; }
+var UP_MAX = { stamina: 10, speed: 8, luck: 5 };
 
 var save = { best: 0, points: 0, up: { stamina: 0, speed: 0, luck: 0 } };
 try {
@@ -261,17 +268,18 @@ document.getElementById("next-hint").innerHTML =
 // 升级卡片
 var grid = document.getElementById("upgrade-grid");
 UPGRADES.forEach(function (u) {
-  var lv = save.up[u.key], cost = upgradeCost(lv);
-  var affordable = save.points >= cost;
+  var lv = Math.max(0, Math.min(UP_MAX[u.key], Math.floor(save.up[u.key]) || 0)), cost = upgradeCost(lv);
+  var maxed = lv >= UP_MAX[u.key];
+  var affordable = !maxed && save.points >= cost;
   var pips = "";
-  for (var i = 0; i < Math.max(lv, 5); i++) pips += i < lv ? "●" : '<span class="off">○</span>';
+  for (var i = 0; i < UP_MAX[u.key]; i++) pips += i < lv ? "●" : '<span class="off">○</span>';
   var card = document.createElement("div");
   card.className = "upgrade-card" + (affordable ? " affordable" : "");
   card.innerHTML =
     '<div class="name">' + u.name + ' <span class="lv">Lv.' + lv + "</span></div>" +
     '<div class="pips">' + pips + "</div>" +
     '<div class="effect">' + u.effect(lv) + "</div>" +
-    '<div class="cost">下一级 ' + cost + " 分" + (affordable ? "，积分够了，回游戏升级吧！" : "（还差 " + (cost - save.points) + " 分）") + "</div>";
+    '<div class="cost">' + (maxed ? "已满级 🏆" : "下一级 " + cost + " 分" + (affordable ? "，积分够了，回游戏升级吧！" : "（还差 " + (cost - save.points) + " 分）")) + "</div>";
   grid.appendChild(card);
 });
 

@@ -77,28 +77,35 @@ h1 .title-accent { color: var(--gold); }
     "stage stage"
     "controls controls";
   align-content: center;
-  row-gap: 8px; column-gap: 16px;
+  /* 顶行/按钮行写死高度，舞台公式才能按实际 chrome 算（R2-1/R2-12）：
+     预留 = 上下 padding 4 + 顶行 26 + 按钮行 54 + row-gap 10 = 94px，再加上下安全区。
+     横屏 844×390 无安全区：舞台 (390-94)*2.5=740×296 > 窗口模式 670×268；
+     iPhone 横屏（bottom inset 21）：(390-94-21)*2.5=687×275，整壳正好 390 高不裁按钮。
+     竖屏左右 padding 只留 6，舞台宽 378 与窗口模式相等，不再缩一圈。 */
+  grid-template-rows: 26px auto 54px;
+  row-gap: 5px; column-gap: 16px;
   padding:
-    calc(8px + env(safe-area-inset-top))
-    calc(12px + env(safe-area-inset-right))
-    calc(8px + env(safe-area-inset-bottom))
-    calc(12px + env(safe-area-inset-left));
+    calc(2px + env(safe-area-inset-top))
+    calc(6px + env(safe-area-inset-right))
+    calc(2px + env(safe-area-inset-bottom))
+    calc(6px + env(safe-area-inset-left));
   overflow: hidden;
 }
 .game-shell:fullscreen .hud, .game-shell:-webkit-full-screen .hud {
   grid-area: hud; justify-content: flex-start; flex-wrap: nowrap;
-  margin: 0; font-size: 14px; align-self: center;
+  margin: 0; font-size: 13px; align-self: center; height: 26px; overflow: hidden;
 }
-.game-shell:fullscreen .hud span, .game-shell:-webkit-full-screen .hud span { padding: 4px 12px; }
-.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 16px; }
+.game-shell:fullscreen .hud span, .game-shell:-webkit-full-screen .hud span { padding: 2px 10px; white-space: nowrap; }
+.game-shell:fullscreen .hud strong, .game-shell:-webkit-full-screen .hud strong { font-size: 15px; }
 .game-shell:fullscreen .stamina-row, .game-shell:-webkit-full-screen .stamina-row {
-  grid-area: stamina; width: 100%; max-width: none; margin: 0; align-self: center; font-size: 14px;
+  grid-area: stamina; width: 100%; max-width: none; min-width: 0; margin: 0;
+  align-self: center; font-size: 13px; height: 26px; flex-wrap: nowrap; /* overflow 不藏：低耐力光晕要溢出条外（R2-7） */
 }
 .game-shell:fullscreen .stage-wrap, .game-shell:-webkit-full-screen .stage-wrap {
-  grid-area: stage; margin: 0 auto;
-  /* 预留顶行 ~34 + 按钮行 64 + 间距/内边距 ~34 */
-  width: min(100%, max(320px, calc((100vh - 132px) * 2.5)));
-  width: min(100%, max(320px, calc((100dvh - 132px) * 2.5)));
+  grid-area: stage; margin: 0 auto; align-self: center;
+  /* 预留 94px chrome + 上下安全区（见 .game-shell:fullscreen 注释），全屏舞台 ≥ 窗口模式 */
+  width: min(100%, max(320px, calc((100vh - 94px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 2.5)));
+  width: min(100%, max(320px, calc((100dvh - 94px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 2.5)));
 }
 .game-shell:fullscreen .rotate-hint, .game-shell:-webkit-full-screen .rotate-hint { display: none; }
 .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls {
@@ -108,6 +115,7 @@ h1 .title-accent { color: var(--gold); }
 .game-shell:fullscreen .touch-btns, .game-shell:-webkit-full-screen .touch-btns {
   order: 1; flex: 1; width: auto; margin: 0;
 }
+.game-shell:fullscreen .touch-btns button, .game-shell:-webkit-full-screen .touch-btns button { height: 54px; }
 .game-shell:fullscreen .tool-btns, .game-shell:-webkit-full-screen .tool-btns {
   order: 2; margin: 0;
 }
@@ -133,8 +141,11 @@ h1 .title-accent { color: var(--gold); }
   margin: 0 auto 12px; font-size: clamp(14px, 1.4vw, 17px); color: var(--muted);
 }
 .stamina-bar {
-  flex: 1; height: 16px; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 999px; overflow: hidden;
+  flex: 1; min-width: 0; height: 16px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 999px;
+  /* overflow 必须 visible：低耐力脉冲是 app.js 写在 #stamina-fill 上的 box-shadow，
+     hidden 会把光晕全裁在条内（R2-7）。fill 自带 999px 圆角，裁剪不靠容器。 */
+  overflow: visible;
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, .45);
 }
 #stamina-fill {
@@ -143,8 +154,22 @@ h1 .title-accent { color: var(--gold); }
   background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
   border-radius: 999px;
   box-shadow: 0 0 12px rgba(168, 230, 176, .55);
+  transition: width .15s ease;
 }
-#buffs { min-width: 64px; text-align: left; font-size: 17px; letter-spacing: 2px; }
+/* buffs 移出耐力行，叠在舞台左上（视觉11）：绝对定位不挤耐力条、条长不再随 buff 抖。
+   app.js 渲染带秒数的文本（如 🧲6s ⚡2s 🔥x3），这里只保证单行不溢出舞台。 */
+#buffs {
+  position: absolute; top: 8px; left: 8px; z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 4px 10px; border-radius: 999px;
+  background: rgba(8, 18, 32, .62);
+  border: 1px solid rgba(168, 230, 176, .35);
+  color: var(--ink); font-size: 14px; font-weight: 700; letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  pointer-events: none;
+}
+#buffs:empty { display: none; }
 
 /* ---- 舞台 ---- */
 .stage-wrap {
@@ -168,13 +193,16 @@ h1 .title-accent { color: var(--gold); }
 .rotate-hint { display: none; color: var(--gold); font-size: 14px; margin: 10px 0 0; }
 canvas {
   display: block; width: 100%; height: auto;
-  background: linear-gradient(180deg, #0d2138 0%, #1a3a5c 72%, #eaf3fb 72.2%, #dbeaf7 100%);
+  /* 与首帧黄昏天空同色（theme.js 0m 关键帧紫橙 + 雪地），加载不闪景（R2-14） */
+  background: linear-gradient(180deg, #2b2d5c 0%, #7a4a6e 40%, #f0965a 71.8%, #eef5fc 72.2%, #cfdff0 100%);
   touch-action: none;
   user-select: none; -webkit-user-select: none;
 }
 .overlay {
-  position: absolute; inset: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  position: absolute; inset: 0; z-index: 3;
+  /* 安全居中（R2-4）：不用 justify-content:center，改首尾 auto margin 分自由空间；
+     内容超高时 auto margin 归零、从顶部排，标题可达不用滚回去。 */
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
   gap: 4px;
   background: rgba(8, 18, 32, .55);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
@@ -182,7 +210,7 @@ canvas {
 }
 .overlay[hidden] { display: none; }
 .overlay h2 {
-  margin: 0 0 8px; font-size: clamp(21px, 5vw, 28px);
+  margin: auto 0 8px; font-size: clamp(21px, 5vw, 28px);
   text-shadow: 0 2px 14px rgba(0, 0, 0, .6);
 }
 .overlay p { margin: 0 0 18px; line-height: 1.85; color: #d7e5f2; font-size: clamp(14px, 3.8vw, 16px); }
@@ -202,8 +230,9 @@ canvas {
 /* 开始/分享并排，结算时不再上下堆（视觉3） */
 .overlay-actions {
   display: flex; gap: 10px; justify-content: center; align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: wrap; margin-bottom: auto; width: 100%;
 }
+.noscript-note { color: var(--gold); font-size: 14px; margin: 8px 0 0; }
 
 /* ---- 按钮 ---- */
 button {
@@ -221,6 +250,8 @@ button:hover { filter: brightness(1.05); }
 button:active { transform: translateY(3px) scale(.98); box-shadow: 0 1px 0 #5da868, 0 4px 10px rgba(0, 0, 0, .35); }
 button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 #start-btn { font-size: 19px; padding: 15px 38px; }
+/* 加载态（R2-14）：HTML 初始 disabled+「加载中…」，app.js 初始化末尾启用并改回「开始跑！」 */
+#start-btn:disabled { opacity: .65; cursor: wait; filter: grayscale(.3); }
 #share-btn {
   background: linear-gradient(180deg, #ffe9a3, #ffd97a);
   color: #4a3400;
@@ -237,10 +268,13 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .tool-btns {
   display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px;
 }
-/* 40×40 纯图标钮：文字留给读屏（aria-label 兜底），视觉上只显示 ::before 图标，
-   这样 app.js 改 textContent（暂停/继续、音效开/关）也不会把小钮撑变形 */
+/* 44×44 纯图标钮（R2-3 触控下限）：文字留给读屏，视觉只显示 ::before 图标。
+   图标状态约定（app.js 刷 aria-label，CSS 属性子串选择器换图标）：
+   - #pause-btn aria-label 含「继续」→ ▶，否则 ⏸
+   - #sound-btn aria-label 含「音效关」→ 🔇，否则 🔊
+   - 全屏中（.game-shell:fullscreen）#full-btn → 🗗，否则 ⛶（纯 CSS，不需 JS） */
 .tool-btns button {
-  width: 40px; height: 40px; flex: 0 0 40px;
+  width: 44px; height: 44px; flex: 0 0 44px;
   padding: 0; font-size: 0; line-height: 1;
   border-radius: 12px;
   background: rgba(16, 35, 58, .8);
@@ -248,10 +282,13 @@ button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   box-shadow: 0 3px 0 #12263f, 0 6px 12px rgba(0, 0, 0, .3);
 }
 .tool-btns button:active { box-shadow: 0 1px 0 #12263f, 0 3px 8px rgba(0, 0, 0, .3); }
-.tool-btns button::before { display: block; font-size: 18px; line-height: 36px; }
-#pause-btn::before { content: "⏯"; }
+.tool-btns button::before { display: block; font-size: 19px; line-height: 40px; }
+#pause-btn::before { content: "⏸"; }
+#pause-btn[aria-label*="继续"]::before { content: "▶"; }
 #sound-btn::before { content: "🔊"; }
+#sound-btn[aria-label*="音效关"]::before { content: "🔇"; }
 #full-btn::before { content: "⛶"; }
+.game-shell:fullscreen #full-btn::before, .game-shell:-webkit-full-screen #full-btn::before { content: "🗗"; }
 .touch-btns { display: flex; gap: 10px; margin: 0; width: 100%; }
 .touch-btns button {
   flex: 1; height: 64px; padding: 0 6px; font-size: 18px; white-space: nowrap;
@@ -290,13 +327,16 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 /* ---- 成就墙：desc 提字号，解锁日期手机可见（视觉17） ----
    achievements.js 把「desc（已解锁 日期）」只写在 title 里、desc 另有一个 div；
    这里隐藏那个 div，改用 ::after 把 title 整句显示出来，日期就不用长按/悬停了。
-   若 JS 侧以后自己渲染日期元素，删掉这段 ::after 即可。 */
-.ach-card { overflow-wrap: anywhere; }
+   R2-8 纯 CSS 抑制重复：pointer-events:none 让悬停 tooltip 不再把同一句弹第二遍
+   （卡片本就不可交互）。残留需 JS 修：title 仍在 DOM，读屏可能把 title 与
+   ::after 生成内容各读一遍；nth-child(3) 位置耦合也还在。JS 侧渲染 desc+日期
+   两个元素并去掉 title 里的 desc 后，删掉这整段 hack。 */
+.ach-card { overflow-wrap: anywhere; pointer-events: none; }
 .ach-card > div:nth-child(3) { display: none; }
 .ach-card::after {
   content: attr(title);
   display: block; margin-top: 2px;
-  font-size: 12.5px; line-height: 1.55;
+  font-size: 12px; line-height: 1.5;
 }
 .ach-locked { opacity: .85 !important; }
 
@@ -315,16 +355,19 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .hud span { padding: 5px 11px; }
   .hud strong { font-size: 15px; }
   .stamina-row { margin-bottom: 8px; }
-  #buffs { min-width: 44px; }
+  #buffs { top: 6px; left: 6px; font-size: 13px; padding: 3px 8px; }
   .stage-wrap { border-radius: 16px; }
-  /* 竖屏舞台只有 ~151px 高：overlay 只留标题+一行说明+按钮，总高 ≤151 不内滚（视觉3） */
-  .overlay { padding: 6px 10px; justify-content: center; gap: 2px; overflow-y: auto; }
-  .overlay h2 { font-size: 17px; line-height: 1.25; margin: 0; }
-  .overlay p { font-size: 12px; line-height: 1.4; margin: 0; }
+  /* 竖屏舞台只有 ~151px 高（R2-4 结算态）：标题 16 + 正文 11.5/1.3（5 行 ≈75）
+     + 双按钮并排 38 + padding/gap ≈146 ≤151，标题与双按钮同屏、不用滚。
+     前提是 app.js 结算文案砍掉「积分可以在下方升级…」行（下方本来就看得见）；
+     若文案仍是 6 行，安全居中保证顶部可达、可滚，不再被居中裁掉。 */
+  .overlay { padding: 5px 8px; gap: 2px; overflow-y: auto; }
+  .overlay h2 { font-size: 16px; line-height: 1.25; margin-bottom: 2px; }
+  .overlay p { font-size: 11.5px; line-height: 1.3; margin: 0; max-width: 100%; }
   .items-line, .tip-line { display: none; }
-  .overlay-actions { gap: 8px; flex-wrap: nowrap; }
-  #start-btn { font-size: 16px; padding: 11px 22px; white-space: nowrap; }
-  #share-btn { padding: 11px 14px; font-size: 14px; white-space: nowrap; }
+  .overlay-actions { gap: 6px; flex-wrap: nowrap; }
+  #start-btn { flex: 1 1 0; min-width: 0; max-width: 240px; min-height: 38px; font-size: 15px; padding: 8px 10px; white-space: nowrap; }
+  #share-btn { flex: 1.35 1 0; min-width: 0; min-height: 38px; padding: 8px 8px; font-size: 13.5px; white-space: nowrap; }
   .controls { margin-top: 8px; }
   .touch-btns { gap: 8px; }
   .touch-btns button { font-size: 17px; }
@@ -337,15 +380,11 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
 @media (orientation: portrait) and (max-width: 600px) {
   .garland, .sub { display: none; }
   h1 { margin-bottom: 8px; }
-  .rotate-hint { display: block; font-size: 13px; margin-top: 8px; }
-  /* 开跑后（overlay 隐藏）提示自动消失，不占位喊话；不支持 :has 的浏览器只是多留一行 */
-  .game-shell:has(#overlay[hidden]) .rotate-hint { display: none; }
-  /* 竖屏全屏时顶行改单列，HUD/耐力不挤 */
-  .game-shell:fullscreen, .game-shell:-webkit-full-screen {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "hud" "stamina" "stage" "controls";
-  }
-  .game-shell:fullscreen .hud, .game-shell:-webkit-full-screen .hud { justify-content: center; }
+  .rotate-hint { display: block; font-size: 13px; line-height: 1.45; margin-top: 8px; }
+  /* R2-9：不用 :has（老 WebView 不支持）。app.js 开跑/结算时切 #rotate-hint 的
+     hidden 属性；这里 [hidden] 仍占位只藏字，controls 不上下跳 26px+。
+     JS 没切时提示常驻占位（兜底），布局同样不跳。 */
+  .rotate-hint[hidden] { display: block; visibility: hidden; }
 }
 
 /* ---- 手机横屏（矮屏）：藏标题区，HUD/耐力并一行，舞台尽量吃满高度（视觉15） ----
@@ -368,8 +407,10 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
       "stage stage"
       "controls controls";
     row-gap: 6px; column-gap: 14px;
-    width: min(100%, max(320px, calc((100vh - 122px) * 2.5)));
-    width: min(100%, max(320px, calc((100dvh - 122px) * 2.5)));
+    /* 预留 122px chrome + 上下安全区（R2-12）：带 Home 条机型首屏按钮不再被推出去。
+       无安全区时与旧公式相同（844×390 → 670×268）；bottom inset 21 时 618×247 全屏可见。 */
+    width: min(100%, max(320px, calc((100vh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 2.5)));
+    width: min(100%, max(320px, calc((100dvh - 122px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 2.5)));
     margin: 0 auto;
   }
   .hud {
@@ -391,6 +432,39 @@ footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.
   .overlay { padding: 8px 12px; overflow-y: auto; }
   .overlay p { font-size: 13px; line-height: 1.5; margin-bottom: 8px; }
   .upgrades { margin-top: 18px; }
+}
+
+/* ---- 竖屏全屏：内容垂直分布，不上下大空（R2-1） ----
+   舞台宽被屏宽卡住（390 → 378，与窗口模式相等），高度只有 ~151；
+   HUD 贴顶、按钮贴底、舞台在中间 1fr 行居中，空白分到舞台上下而不是壳外。 */
+@media (orientation: portrait) {
+  .game-shell:fullscreen, .game-shell:-webkit-full-screen {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "hud" "stamina" "stage" "controls";
+    align-content: stretch; row-gap: 8px;
+    padding:
+      calc(12px + env(safe-area-inset-top))
+      calc(6px + env(safe-area-inset-right))
+      calc(12px + env(safe-area-inset-bottom))
+      calc(6px + env(safe-area-inset-left));
+  }
+  .game-shell:fullscreen .hud, .game-shell:-webkit-full-screen .hud { justify-content: center; height: auto; }
+  .game-shell:fullscreen .stamina-row, .game-shell:-webkit-full-screen .stamina-row { height: auto; }
+  .game-shell:fullscreen .stage-wrap, .game-shell:-webkit-full-screen .stage-wrap { align-self: center; }
+  .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls {
+    display: block; width: 100%; align-self: end;
+  }
+  .game-shell:fullscreen .tool-btns, .game-shell:-webkit-full-screen .tool-btns { margin-bottom: 8px; }
+  .game-shell:fullscreen .touch-btns button, .game-shell:-webkit-full-screen .touch-btns button { height: 64px; }
+  .game-shell:fullscreen .rotate-hint, .game-shell:-webkit-full-screen .rotate-hint { display: none; }
+}
+
+/* ---- 桌面（精确指针）：触控行封顶，跳跃键不再 462px 巨条（R2-13） ---- */
+@media (pointer: fine) and (min-width: 761px) {
+  .controls { width: min(640px, 100%); }
+  #jump-btn { max-width: 400px; }
+  .game-shell:fullscreen .controls, .game-shell:-webkit-full-screen .controls { width: min(640px, 100%); }
 }
 
 /* ---- 减少动效 ---- */

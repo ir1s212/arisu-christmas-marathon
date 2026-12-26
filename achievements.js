@@ -9,13 +9,19 @@
  *        const newly = checkAchievements({
  *          dist: d,            // 本局距离（米），也接受 d
  *          coins: coins,       // 本局金币
- *          hits: hits,         // 本局撞击次数（app.js 目前没计数；想启用零撞击成就，
- *                              //   在 reset() 里 hits=0、撞击分支 hits++，再传进来）
+ *          hits: hits,         // 本局撞击次数（缺失 = 没计数，零撞击成就不会误解锁）
  *          bestCombo: bestCombo,
  *          milestones: milestonesHit.size,
  *          finished: d >= 4219,
+ *          drinks: drinksThisRun,       // 本局喝掉的饮料瓶数（drinks-5 成就；缺失不解锁）
+ *          skateSmashes: skateSmashRun, // 本局轮滑碾碎障碍数（skate-5 成就；缺失不解锁）
  *        });
  *      返回本次新解锁的成就数组（可能为空），可拼进 overlay-text 展示。
+ *      积分语义（防双发）：成就档先落盘、成功后 newly.pointsTotal 才 > 0，
+ *      app 拿到 pointsTotal 直接 save.points += pointsTotal 后 persist() 即可；
+ *      落盘失败时 pointsTotal = 0、newly.persisted = false，本次解锁不算数，
+ *      下一局结算会重新判定、重新发放，绝不双发。app 侧 persist 若失败，
+ *      成就已记账而积分未入账会丢分（两 key 无事务，此窗口靠 app 同步 persist 缩到最小）。
  *   3. 解锁回调钩子（可选，注册任意多个）：
  *        onAchievementUnlock((ach) => { flash("🏆 成就解锁：" + ach.icon + " " + ach.name); beep(1047, .3, "triangle", .08); });
  *   4. 成就墙（可选）：页面放一个 <div id="achievements"></div>，然后
@@ -30,28 +36,34 @@
   const STORAGE_KEY = "arisu-marathon-achievements";
 
   // 成就定义：test(s, t) — s=本局 stats，t=累计 totals（含本局）
-  // points = 解锁奖励积分（普通 20 / 稀有 50 / no-hit-finish 150）。
+  // points = 解锁奖励积分（普通 10 / 稀有 25 / no-hit-finish 75；R8 经济调整减半）。
   // 发放需要 app 配合：checkAchievements 返回的 newly 每项带 points，数组上还有
-  // newly.pointsTotal；app 在 gameOver 里 save.points += newly.pointsTotal 后 persist() 即可。
+  // newly.pointsTotal（成就档落盘成功才 > 0，见文件头积分语义）；
+  // app 在 gameOver 里 save.points += newly.pointsTotal 后 persist() 即可。
   const ACHIEVEMENTS = [
-    { id: "first-run",     icon: "👟", name: "第一步",       desc: "完成第一局马拉松",            points: 20,  test: (s, t) => t.runs >= 1 },
-    { id: "dist-500",      icon: "🎄", name: "热身完毕",     desc: "单局跑出 500 米",             points: 20,  test: (s) => s.dist >= 500 },
-    { id: "dist-1000",     icon: "🎖️", name: "千米里程碑",   desc: "单局跑出 1000 米",            points: 50,  test: (s) => s.dist >= 1000 },
-    { id: "dist-2000",     icon: "🥉", name: "铜牌跑者",     desc: "单局跑出 2000 米",            points: 50,  test: (s) => s.dist >= 2000 },
-    { id: "dist-3000",     icon: "🥈", name: "银牌跑者",     desc: "单局跑出 3000 米",            points: 50,  test: (s) => s.dist >= 3000 },
-    { id: "finish",        icon: "🥇", name: "全程完赛",     desc: "跑满 4219 米，传说中的冒险者", points: 50,  test: (s) => s.dist >= 4219 || s.finished === true },
-    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局收集 50 枚金币",          points: 20,  test: (s) => s.coins >= 50 },
-    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局收集 100 枚金币",         points: 50,  test: (s) => s.coins >= 100 },
-    { id: "coins-150",     icon: "💎", name: "金币收藏家",   desc: "单局收集 150 枚金币",         points: 50,  test: (s) => s.coins >= 150 },
-    { id: "no-hit-1000",   icon: "🕊️", name: "毫发无伤",     desc: "零撞击跑出 1000 米",          points: 50,  test: (s) => s.hits === 0 && s.dist >= 1000 },
-    { id: "no-hit-2000",   icon: "🦌", name: "踏雪无痕",     desc: "零撞击跑出 2000 米",          points: 50,  test: (s) => s.hits === 0 && s.dist >= 2000 },
-    { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              points: 150, test: (s) => s.hits === 0 && s.dist >= 4219 },
-    { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局擦身连击达到 x5",         points: 20,  test: (s) => (s.bestCombo || 0) >= 5 },
-    { id: "combo-10",      icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x10",        points: 50,  test: (s) => (s.bestCombo || 0) >= 10 },
-    { id: "chests-3",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 3 个里程碑宝箱",      points: 50,  test: (s) => (s.milestones || 0) >= 3 },
-    { id: "runs-10",       icon: "🏃‍♀️", name: "常客跑者",     desc: "累计完成 10 局",              points: 50,  test: (s, t) => t.runs >= 10 },
-    { id: "total-10000",   icon: "🌟", name: "万米征途",     desc: "累计跑出 10000 米",           points: 50,  test: (s, t) => t.totalDist >= 10000 },
-    { id: "total-coins-500", icon: "🎅", name: "圣诞老人本尊", desc: "累计收集 500 枚金币",       points: 50,  test: (s, t) => t.totalCoins >= 500 },
+    { id: "first-run",     icon: "👟", name: "第一步",       desc: "完成第一局马拉松",            points: 10,  test: (s, t) => t.runs >= 1 },
+    { id: "dist-500",      icon: "🎄", name: "热身完毕",     desc: "单局跑出 500 米",             points: 10,  test: (s) => s.dist >= 500 },
+    { id: "dist-1000",     icon: "🎖️", name: "千米里程碑",   desc: "单局跑出 1000 米",            points: 25,  test: (s) => s.dist >= 1000 },
+    { id: "dist-2000",     icon: "🥉", name: "铜牌跑者",     desc: "单局跑出 2000 米",            points: 25,  test: (s) => s.dist >= 2000 },
+    { id: "dist-3000",     icon: "🥈", name: "银牌跑者",     desc: "单局跑出 3000 米",            points: 25,  test: (s) => s.dist >= 3000 },
+    { id: "finish",        icon: "🥇", name: "全程完赛",     desc: "跑满 4219 米，传说中的冒险者", points: 25,  test: (s) => s.dist >= 4219 || s.finished === true },
+    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局收集 50 枚金币",          points: 10,  test: (s) => s.coins >= 50 },
+    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局收集 100 枚金币",         points: 25,  test: (s) => s.coins >= 100 },
+    // R14：金币通胀后门槛 150→250；id 同步改名，旧 coins-150 解锁记录不迁移
+    //（拿到 150 不等于拿到 250），白名单清洗会自动丢掉旧 id。
+    { id: "coins-250",     icon: "💎", name: "金币收藏家",   desc: "单局收集 250 枚金币",         points: 25,  test: (s) => s.coins >= 250 },
+    { id: "no-hit-1000",   icon: "🕊️", name: "毫发无伤",     desc: "零撞击跑出 1000 米",          points: 25,  test: (s) => s.hits === 0 && s.dist >= 1000 },
+    { id: "no-hit-2000",   icon: "🦌", name: "踏雪无痕",     desc: "零撞击跑出 2000 米",          points: 25,  test: (s) => s.hits === 0 && s.dist >= 2000 },
+    { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              points: 75,  test: (s) => s.hits === 0 && s.dist >= 4219 },
+    { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局擦身连击达到 x5",         points: 10,  test: (s) => (s.bestCombo || 0) >= 5 },
+    { id: "combo-10",      icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x10",        points: 25,  test: (s) => (s.bestCombo || 0) >= 10 },
+    { id: "chests-3",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 3 个里程碑宝箱",      points: 25,  test: (s) => (s.milestones || 0) >= 3 },
+    // S12：需 app 传 stats.drinks / stats.skateSmashes；字段缺失（undefined）绝不解锁
+    { id: "drinks-5",      icon: "🥤", name: "补给达人",     desc: "单局喝掉 5 瓶能量饮料",        points: 25,  test: (s) => s.drinks !== undefined && s.drinks >= 5 },
+    { id: "skate-5",       icon: "🛼", name: "轮滑碾压者",   desc: "单局用轮滑碾碎 5 个障碍",      points: 25,  test: (s) => s.skateSmashes !== undefined && s.skateSmashes >= 5 },
+    { id: "runs-10",       icon: "🏃‍♀️", name: "常客跑者",     desc: "累计完成 10 局",              points: 25,  test: (s, t) => t.runs >= 10 },
+    { id: "total-10000",   icon: "🌟", name: "万米征途",     desc: "累计跑出 10000 米",           points: 25,  test: (s, t) => t.totalDist >= 10000 },
+    { id: "total-coins-500", icon: "🎅", name: "圣诞老人本尊", desc: "累计收集 500 枚金币",       points: 25,  test: (s, t) => t.totalCoins >= 500 },
   ];
   const KNOWN_IDS = {};
   ACHIEVEMENTS.forEach((a) => { KNOWN_IDS[a.id] = true; });
@@ -106,8 +118,13 @@
     return state;
   }
 
+  // 返回是否真落盘。积分发放以此为准：落盘成功才发分（N2 防双发）。
   function persist(state) {
-    try { global.localStorage && global.localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    try {
+      if (!global.localStorage) return false;
+      global.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      return true;
+    } catch (e) { return false; }
   }
 
   // 结算一局：更新累计、判定新解锁、触发回调，返回新解锁成就数组
@@ -121,6 +138,9 @@
     s.milestones = clampNum(input.milestones, 999);
     // hits 缺失保持 undefined（没计数 ≠ 零撞击），传了才清洗
     s.hits = input.hits == null ? undefined : clampNum(input.hits, 999999);
+    // drinks/skateSmashes 同理：app 没传就保持 undefined，对应成就安全不解锁
+    s.drinks = input.drinks == null ? undefined : clampNum(input.drinks, 999999);
+    s.skateSmashes = input.skateSmashes == null ? undefined : clampNum(input.skateSmashes, 999999);
     s.finished = input.finished === true;
     const state = loadAchievements();
     const t = state.totals;
@@ -141,9 +161,12 @@
         newly.push(ach);
       }
     });
-    persist(state);
-    // 积分奖励汇总挂在数组上，app 一行就能发：save.points += newly.pointsTotal
-    newly.pointsTotal = newly.reduce((sum, a) => sum + (a.points || 0), 0);
+    // N2 原子性：先落盘、成功才发分。落盘失败（quota/隐私模式）时本次解锁与
+    // totals 一起作废，pointsTotal=0，下一局结算重新判定重新发——宁可延迟，
+    // 绝不双发。newly 仍返回供展示，app 可看 newly.persisted 决定文案。
+    const saved = persist(state);
+    newly.persisted = saved;
+    newly.pointsTotal = saved ? newly.reduce((sum, a) => sum + (a.points || 0), 0) : 0;
     newly.forEach((ach) => unlockCallbacks.forEach((cb) => { try { cb(ach); } catch (e) {} }));
     return newly;
   }

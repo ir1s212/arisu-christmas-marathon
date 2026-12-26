@@ -2,7 +2,11 @@
 // 爱丽丝的圣诞马拉松 Service Worker：预缓存游戏文件，离线可玩。
 // 更新游戏文件后把 CACHE_VERSION 数字 +1，旧缓存会在 activate 时清掉
 // （只清自己前缀的缓存，绝不动同源其他项目的 Cache Storage）。
-const CACHE_VERSION = "v5";
+//
+// 策略（N9）：同源 GET 一律网络优先、缓存兜底——导航和 JS/CSS 同代际，
+// 发版首访不会再出现「新 HTML + 旧 JS」混搭。网络失败或 5xx 时回退缓存；
+// 缓存 key 一律剥 query，?v=9 之类变体不另存条目、不污染缓存。
+const CACHE_VERSION = "v6";
 const CACHE_PREFIX = "arisu-christmas-marathon-";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const PRECACHE_URLS = [
@@ -64,6 +68,14 @@ function putIfOk(cacheKey, response) {
     .then(() => response);
 }
 
+// 离线且无缓存时的兜底响应：永远给一个真 Response，绝不 respondWith(undefined)。
+function offlineResponse() {
+  return new Response("离线中，且本地没有这份缓存。联网后再试一次吧。", {
+    status: 503,
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -71,40 +83,34 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // 页面导航：先走网络拿最新版，断网时回退到对应页面的缓存。
-  // 只缓存 index 本身（根路径或 index.html）到 index key，records.html
-  // 缓存到它自己的 key，绝不把战绩页/错误页写进首页缓存。
-  if (request.mode === "navigate") {
-    const indexPath = new URL("./index.html", self.location.href).pathname;
-    const rootPath = new URL("./", self.location.href).pathname;
-    const recordsPath = new URL("./records.html", self.location.href).pathname;
-    const isIndex = url.pathname === indexPath || url.pathname === rootPath;
-    const isRecords = url.pathname === recordsPath;
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (isIndex) return putIfOk("./index.html", response);
-          if (isRecords) return putIfOk("./records.html", response);
-          return response; // 其他导航不入缓存
-        })
-        .catch(() => {
-          if (isRecords) return caches.match("./records.html");
-          if (isIndex) return caches.match("./index.html");
-          return caches.match(request);
-        })
-    );
-    return;
-  }
+  const indexUrl = new URL("./index.html", self.location.href);
+  const rootPath = new URL("./", self.location.href).pathname;
+  const recordsUrl = new URL("./records.html", self.location.href);
+  const isNavigate = request.mode === "navigate";
+  const isIndex = url.pathname === indexUrl.pathname || url.pathname === rootPath;
+  const isRecords = url.pathname === recordsUrl.pathname;
 
-  // 静态资源：stale-while-revalidate，先给缓存保证秒开/离线，后台更新。
+  // 缓存 key：剥 query（防 ?v= 变体污染）；根路径导航归一到 index key，
+  // records 归一到自己的 key，绝不把战绩页/错误页写进首页缓存。
+  let cacheKey = url.origin + url.pathname;
+  if (isNavigate && isIndex) cacheKey = indexUrl.href;
+  else if (isNavigate && isRecords) cacheKey = recordsUrl.href;
+  // 未知导航路径不入缓存（防把任意 200 页存下来），但仍可读已有缓存兜底
+  const mayCache = !isNavigate || isIndex || isRecords;
+
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => putIfOk(request, response))
-        .catch(() => cached);
-      // 有缓存时也要 waitUntil 后台更新链，保证 put 真正写完才回收 SW
-      if (cached) event.waitUntil(network.catch(() => {}));
-      return cached || network;
-    })
+    fetch(request)
+      .then((response) => {
+        if (response.status >= 500) {
+          // 服务器 5xx：有缓存就用缓存，别把错误页直接给玩家；没缓存才透传错误
+          return caches.match(cacheKey).then((cached) => cached || response);
+        }
+        if (mayCache) return putIfOk(cacheKey, response);
+        return response;
+      })
+      .catch(() =>
+        // 断网：回退同 key 缓存；未知路径/无缓存给 503 兜底，绝不 undefined
+        caches.match(cacheKey).then((cached) => cached || offlineResponse())
+      )
   );
 });

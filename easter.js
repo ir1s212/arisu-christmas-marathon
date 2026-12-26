@@ -15,9 +15,12 @@
  *        addStamina: (n) => { stamina = Math.min(maxStamina(), stamina + n); },
  *      });
  *    hooks 全部可选，不传也能跑（只是没提示音/没奖励）。
- *    发奖门控：彩蛋金币/耐力只在 running && !paused 时发。内部靠 onStart/onGameOver
- *    + update 心跳推断；集成方也可传 isRunning: () => running && !paused 精确门控，
- *    或在 togglePause 里转发 eggs.onPause(paused)。arisu 每局限 1 次、月亮金币每局上限 12。
+ *    发奖门控：彩蛋金币/耐力只在 running && !paused 时发。集成方应传
+ *    isRunning: () => running && !paused 精确门控，并在 togglePause 里转发
+ *    eggs.onPause(paused)（清序列缓冲，防暂停瞬间补完序列刷奖）；
+ *    两者都没接时才退回 onStart/onGameOver + update 心跳推断（兜底，有 600ms 窗口）。
+ *    arisu 每局限 1 次、月亮金币每局上限 12。Konami 未开局触发也算发现，
+ *    彩虹光环效果带进下一局（onStart 不清掉），不会白发现。
  *
  * 3) start() 里 reset() 之后加：        eggs.onStart();
  * 4) jump() 里 player.jumps++ 之后加：  eggs.onJump(player.jumps);
@@ -98,6 +101,7 @@
 
     // ---- 每局状态（onStart 重置）----
     var rainbowT = 0;          // 彩虹光环剩余秒数
+    var rainbowPending = false; // 未开局触发 Konami：效果存着，onStart 时带进本局
     var reindeerT = 0;         // 驯鹿陪跑剩余秒数
     var banner = null;         // { text, sub, t, dur }
     var particles = [];        // 彩纸/烟花粒子
@@ -117,12 +121,14 @@
     var moonCoinsRun = 0;      // 月亮金币每局上限 12
 
     function canReward() {
+      // 主门控：集成方传的 isRunning hook（精确，无窗口）。
+      // hook 抛错/返回非布尔时才落到下面的心跳兜底。
       if (isRunningHook) {
         var r = isRunningHook();
         if (typeof r === "boolean") return r;
       }
       if (!runActive || pausedNow) return false;
-      // 心跳过期 = 大概率已暂停/切后台（app 只在 running && !paused 时调 update）
+      // 兜底：心跳过期 = 大概率已暂停/切后台（app 只在 running && !paused 时调 update）
       return Date.now() - lastFrameAt <= FRAME_FRESH_MS;
     }
 
@@ -158,9 +164,16 @@
     }
 
     // ---- 彩蛋 1：Konami 序列 → 彩虹光环 30 秒 ----
+    // 未开局触发：照常 discover（玩家确实输对了），但效果不立刻烧掉——
+    // rainbowPending 存着，onStart 把 30 秒带进下一局，不会被重置清掉。
+    // 局内暂停时触发：rainbowT 已置位、update 停摆不衰减，恢复后自然生效。
     function triggerKonami() {
       rainbowT = 30;
-      if (!discover("konami", "彩虹光环")) flash("🌈 彩虹光环！爱丽丝的力量涌上来了");
+      var pending = !runActive;
+      if (pending) rainbowPending = true;
+      if (!discover("konami", "彩虹光环")) {
+        flash(pending ? "🌈 彩虹光环已蓄力，开局就生效！" : "🌈 彩虹光环！爱丽丝的力量涌上来了");
+      }
       [523, 659, 784, 1047].forEach(function (f, i) {
         setTimeout(function () { beep(f, 0.16, "triangle", 0.07); }, i * 110);
       });
@@ -219,7 +232,9 @@
     instance = {
       /* 每局开始调用：重置本局彩蛋状态 */
       onStart: function () {
-        rainbowT = 0; reindeerT = 0; banner = null; particles = [];
+        // 未开局蓄力的 Konami 光环带进本局，其余每局状态照常重置
+        rainbowT = rainbowPending ? 30 : 0; rainbowPending = false;
+        reindeerT = 0; banner = null; particles = [];
         doubleJumpsRun = 0; duckHoldT = 0; duckingNow = false; snowmanShown = false;
         crossed1225 = false; crossed4219 = false; coinMarks = {};
         moonTaps = 0; moonTapWindowT = 0; moonCoinsRun = 0;
@@ -421,7 +436,8 @@
         }
       },
 
-      /* 暂停/恢复时调用（可选，集成方 togglePause 里转发；不调也能靠 update 心跳推断） */
+      /* 暂停/恢复时调用（集成方 togglePause 里应转发；清序列缓冲防暂停瞬间补完刷奖。
+         没转发时靠 isRunning hook 门控，再没有才靠 update 心跳兜底） */
       onPause: function (v) { pausedNow = v === undefined ? true : !!v; seqBuf = []; },
       onResume: function () { pausedNow = false; lastFrameAt = Date.now(); },
 
@@ -448,6 +464,7 @@
           banner: banner ? banner.text : null,
           particles: particles.length,
           canReward: canReward(), arisuUsedRun: arisuUsedRun, moonCoinsRun: moonCoinsRun,
+          rainbowPending: rainbowPending,
         };
       },
     };

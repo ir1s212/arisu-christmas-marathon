@@ -27,28 +27,31 @@
       <span>耐力</span>
       <div class="stamina-bar" id="stamina-bar" role="progressbar" aria-label="耐力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="stamina-fill"></div></div>
       <span id="stamina-pct">100%</span>
-      <span id="buffs" title="当前增益"></span>
     </div>
 
     <div class="stage-wrap" id="stage-wrap">
       <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟">你的浏览器不支持 Canvas，换个浏览器再来跑马拉松吧。</canvas>
+      <!-- buffs 叠层（视觉11）：app.js 往 #buffs 渲染带秒数文本，布局在 style.css -->
+      <span id="buffs" title="当前增益"></span>
       <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
       <div id="overlay" class="overlay">
         <h2 id="overlay-title" tabindex="-1">准备好了吗，冒险者？</h2>
         <p id="overlay-text"><span class="kbd-line"><kbd>空格</kbd> 跳跃（可二段跳）· <kbd>↓</kbd> 躲飞鸟 · <kbd>P</kbd> 暂停<br></span><span class="touch-line">点按跳跃（可二段跳）· 下滑躲飞鸟<br></span><span class="items-line">🥤回耐力 🧲吸金币 🛡️挡撞击 ⚡极速 🛼碾碎障碍 🎅金币双倍<br></span><span class="tip-line">贴着障碍擦身而过有连击奖励，雪球滚得快要提前跳！</span></p>
         <div class="overlay-actions">
-          <button id="start-btn" type="button">开始跑！</button>
+          <!-- 加载态（R2-14）：app.js 初始化末尾需 disabled=false 并把文案改回「开始跑！」 -->
+          <button id="start-btn" type="button" disabled>加载中…</button>
           <button id="share-btn" type="button" hidden>复制成绩，去群里晒</button>
         </div>
+        <noscript><p class="noscript-note">需要开启 JavaScript 才能开始跑哦。</p></noscript>
       </div>
     </div>
 
-    <p class="rotate-hint">📱 把手机横过来，画面会大很多；也可以试试 ⛶ 全屏（部分浏览器不支持，横屏一样能玩）</p>
+    <p class="rotate-hint" id="rotate-hint">📱 把手机横过来，画面会大很多；也可以试试 ⛶ 全屏（部分浏览器不支持，横屏一样能玩）</p>
 
     <div class="controls">
       <div class="tool-btns">
-        <button id="pause-btn" type="button" aria-label="暂停或继续" title="暂停 / 继续">⏸ 暂停</button>
-        <button id="sound-btn" type="button" aria-label="音效开关" title="音效开关">🔊 音效开</button>
+        <button id="pause-btn" type="button" aria-label="暂停" title="暂停 / 继续">⏸ 暂停</button>
+        <button id="sound-btn" type="button" aria-label="音效开，点击静音" title="音效开关">🔊 音效开</button>
         <button id="full-btn" type="button" aria-label="全屏" title="全屏">⛶ 全屏</button>
       </div>
       <div class="touch-btns">
@@ -69,7 +72,7 @@
   </section>
 
   <section class="achievements-wrap"><h2>🏆 成就墙</h2><div id="achievements"></div></section>
-  <footer>里程碑 1000 / 2000 / 3000 / 4219 米各有一个奖励宝箱。成绩保存在这台设备上。— Ir1s · <a href="records.html" style="color:#a8e6b0">🏆 我的战绩</a></footer>
+  <footer>里程碑宝箱共六个：500 / 1000 / 2000 / 3000 / 3600 / 4219 米各一个，到达即开。成绩保存在这台设备上。— Ir1s · <a href="records.html" style="color:#a8e6b0">🏆 我的战绩</a></footer>
 </main>
 <script src="achievements.js"></script>
 <script src="easter.js"></script>
