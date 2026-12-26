@@ -30,23 +30,39 @@
   const STORAGE_KEY = "arisu-marathon-achievements";
 
   // 成就定义：test(s, t) — s=本局 stats，t=累计 totals（含本局）
+  // points = 解锁奖励积分（普通 20 / 稀有 50 / no-hit-finish 150）。
+  // 发放需要 app 配合：checkAchievements 返回的 newly 每项带 points，数组上还有
+  // newly.pointsTotal；app 在 gameOver 里 save.points += newly.pointsTotal 后 persist() 即可。
   const ACHIEVEMENTS = [
-    { id: "first-run",     icon: "👟", name: "第一步",       desc: "完成第一局马拉松",            test: (s, t) => t.runs >= 1 },
-    { id: "dist-500",      icon: "🎄", name: "热身完毕",     desc: "单局跑出 500 米",             test: (s) => s.dist >= 500 },
-    { id: "dist-1000",     icon: "🎖️", name: "千米里程碑",   desc: "单局跑出 1000 米",            test: (s) => s.dist >= 1000 },
-    { id: "dist-2000",     icon: "🥉", name: "铜牌跑者",     desc: "单局跑出 2000 米",            test: (s) => s.dist >= 2000 },
-    { id: "dist-3000",     icon: "🥈", name: "银牌跑者",     desc: "单局跑出 3000 米",            test: (s) => s.dist >= 3000 },
-    { id: "finish",        icon: "🥇", name: "全程完赛",     desc: "跑满 4219 米，传说中的冒险者", test: (s) => s.dist >= 4219 || s.finished === true },
-    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局收集 50 枚金币",          test: (s) => s.coins >= 50 },
-    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局收集 100 枚金币",         test: (s) => s.coins >= 100 },
-    { id: "no-hit-1000",   icon: "🕊️", name: "毫发无伤",     desc: "零撞击跑出 1000 米",          test: (s) => s.hits === 0 && s.dist >= 1000 },
-    { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              test: (s) => s.hits === 0 && s.dist >= 4219 },
-    { id: "combo-10",      icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x10",        test: (s) => (s.bestCombo || 0) >= 10 },
-    { id: "chests-4",      icon: "🎁", name: "宝箱全收集",   desc: "单局打开全部 4 个里程碑宝箱",  test: (s) => (s.milestones || 0) >= 4 },
-    { id: "runs-10",       icon: "🏃‍♀️", name: "常客跑者",     desc: "累计完成 10 局",              test: (s, t) => t.runs >= 10 },
-    { id: "total-10000",   icon: "🌟", name: "万米征途",     desc: "累计跑出 10000 米",           test: (s, t) => t.totalDist >= 10000 },
-    { id: "total-coins-500", icon: "🎅", name: "圣诞老人本尊", desc: "累计收集 500 枚金币",       test: (s, t) => t.totalCoins >= 500 },
+    { id: "first-run",     icon: "👟", name: "第一步",       desc: "完成第一局马拉松",            points: 20,  test: (s, t) => t.runs >= 1 },
+    { id: "dist-500",      icon: "🎄", name: "热身完毕",     desc: "单局跑出 500 米",             points: 20,  test: (s) => s.dist >= 500 },
+    { id: "dist-1000",     icon: "🎖️", name: "千米里程碑",   desc: "单局跑出 1000 米",            points: 50,  test: (s) => s.dist >= 1000 },
+    { id: "dist-2000",     icon: "🥉", name: "铜牌跑者",     desc: "单局跑出 2000 米",            points: 50,  test: (s) => s.dist >= 2000 },
+    { id: "dist-3000",     icon: "🥈", name: "银牌跑者",     desc: "单局跑出 3000 米",            points: 50,  test: (s) => s.dist >= 3000 },
+    { id: "finish",        icon: "🥇", name: "全程完赛",     desc: "跑满 4219 米，传说中的冒险者", points: 50,  test: (s) => s.dist >= 4219 || s.finished === true },
+    { id: "coins-50",      icon: "🪙", name: "小有积蓄",     desc: "单局收集 50 枚金币",          points: 20,  test: (s) => s.coins >= 50 },
+    { id: "coins-100",     icon: "💰", name: "圣诞富翁",     desc: "单局收集 100 枚金币",         points: 50,  test: (s) => s.coins >= 100 },
+    { id: "coins-150",     icon: "💎", name: "金币收藏家",   desc: "单局收集 150 枚金币",         points: 50,  test: (s) => s.coins >= 150 },
+    { id: "no-hit-1000",   icon: "🕊️", name: "毫发无伤",     desc: "零撞击跑出 1000 米",          points: 50,  test: (s) => s.hits === 0 && s.dist >= 1000 },
+    { id: "no-hit-2000",   icon: "🦌", name: "踏雪无痕",     desc: "零撞击跑出 2000 米",          points: 50,  test: (s) => s.hits === 0 && s.dist >= 2000 },
+    { id: "no-hit-finish", icon: "👑", name: "完美马拉松",   desc: "零撞击全程完赛",              points: 150, test: (s) => s.hits === 0 && s.dist >= 4219 },
+    { id: "combo-5",       icon: "✨", name: "擦身小能手",   desc: "单局擦身连击达到 x5",         points: 20,  test: (s) => (s.bestCombo || 0) >= 5 },
+    { id: "combo-10",      icon: "🔥", name: "擦身大师",     desc: "单局擦身连击达到 x10",        points: 50,  test: (s) => (s.bestCombo || 0) >= 10 },
+    { id: "chests-3",      icon: "🎁", name: "宝箱猎手",     desc: "单局打开 3 个里程碑宝箱",      points: 50,  test: (s) => (s.milestones || 0) >= 3 },
+    { id: "runs-10",       icon: "🏃‍♀️", name: "常客跑者",     desc: "累计完成 10 局",              points: 50,  test: (s, t) => t.runs >= 10 },
+    { id: "total-10000",   icon: "🌟", name: "万米征途",     desc: "累计跑出 10000 米",           points: 50,  test: (s, t) => t.totalDist >= 10000 },
+    { id: "total-coins-500", icon: "🎅", name: "圣诞老人本尊", desc: "累计收集 500 枚金币",       points: 50,  test: (s, t) => t.totalCoins >= 500 },
   ];
+  const KNOWN_IDS = {};
+  ACHIEVEMENTS.forEach((a) => { KNOWN_IDS[a.id] = true; });
+
+  // 与 app.js clampNum 同口径：非数字/NaN/负数一律归 0，封顶防溢出
+  function clampNum(v, max) {
+    const n = Number(v);
+    if (!isFinite(n)) return 0;
+    return Math.min(max, Math.max(0, Math.floor(n)));
+  }
+  function isPlainObject(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
 
   const unlockCallbacks = [];
   function onAchievementUnlock(cb) { if (typeof cb === "function") unlockCallbacks.push(cb); }
@@ -61,9 +77,29 @@
       const raw = global.localStorage && global.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw);
-        if (saved && typeof saved === "object") {
-          if (saved.unlocked && typeof saved.unlocked === "object") state.unlocked = saved.unlocked;
-          if (saved.totals && typeof saved.totals === "object") Object.assign(state.totals, saved.totals);
+        if (isPlainObject(saved)) {
+          if (isPlainObject(saved.unlocked)) {
+            // 白名单清洗：只留已知成就 id 且值为有限正数（时间戳）；垃圾键/垃圾值直接丢
+            Object.keys(saved.unlocked).forEach((id) => {
+              const v = Number(saved.unlocked[id]);
+              if (KNOWN_IDS[id] && isFinite(v) && v > 0) state.unlocked[id] = Math.floor(v);
+            });
+            // 旧档迁移：chests-4（开满 4 箱）必然满足新 chests-3（开 3 箱）
+            const legacy = Number(saved.unlocked["chests-4"]);
+            if (!state.unlocked["chests-3"] && isFinite(legacy) && legacy > 0) {
+              state.unlocked["chests-3"] = Math.floor(legacy);
+            }
+          }
+          if (isPlainObject(saved.totals)) {
+            // totals 逐字段清洗：字符串/负数/NaN 不许再污染累计（runs 变 "x11" 那种）
+            const t = saved.totals;
+            state.totals.runs = clampNum(t.runs, 999999);
+            state.totals.totalDist = clampNum(t.totalDist, 999999999);
+            state.totals.totalCoins = clampNum(t.totalCoins, 999999999);
+            state.totals.bestDist = clampNum(t.bestDist, 999999);
+            state.totals.bestCoins = clampNum(t.bestCoins, 999999);
+            state.totals.bestCombo = clampNum(t.bestCombo, 999999);
+          }
         }
       }
     } catch (e) { /* 存档损坏就当新档 */ }
@@ -76,17 +112,24 @@
 
   // 结算一局：更新累计、判定新解锁、触发回调，返回新解锁成就数组
   function checkAchievements(stats) {
-    const s = Object.assign({}, stats || {});
-    s.dist = Math.floor(s.dist != null ? s.dist : (s.d || 0));
-    s.coins = Math.floor(s.coins || 0);
+    const input = isPlainObject(stats) ? stats : {};
+    const s = Object.assign({}, input);
+    // 入参同样清洗：负数 dist 不许把 totalDist 往下扣，NaN 不许进 totals
+    s.dist = clampNum(input.dist != null ? input.dist : input.d, 999999);
+    s.coins = clampNum(input.coins, 999999);
+    s.bestCombo = clampNum(input.bestCombo, 999999);
+    s.milestones = clampNum(input.milestones, 999);
+    // hits 缺失保持 undefined（没计数 ≠ 零撞击），传了才清洗
+    s.hits = input.hits == null ? undefined : clampNum(input.hits, 999999);
+    s.finished = input.finished === true;
     const state = loadAchievements();
     const t = state.totals;
-    t.runs += 1;
-    t.totalDist += s.dist;
-    t.totalCoins += s.coins;
+    t.runs = clampNum(t.runs + 1, 999999);
+    t.totalDist = clampNum(t.totalDist + s.dist, 999999999);
+    t.totalCoins = clampNum(t.totalCoins + s.coins, 999999999);
     t.bestDist = Math.max(t.bestDist, s.dist);
     t.bestCoins = Math.max(t.bestCoins, s.coins);
-    t.bestCombo = Math.max(t.bestCombo, s.bestCombo || 0);
+    t.bestCombo = Math.max(t.bestCombo, s.bestCombo);
 
     const newly = [];
     ACHIEVEMENTS.forEach((ach) => {
@@ -99,6 +142,8 @@
       }
     });
     persist(state);
+    // 积分奖励汇总挂在数组上，app 一行就能发：save.points += newly.pointsTotal
+    newly.pointsTotal = newly.reduce((sum, a) => sum + (a.points || 0), 0);
     newly.forEach((ach) => unlockCallbacks.forEach((cb) => { try { cb(ach); } catch (e) {} }));
     return newly;
   }
@@ -122,7 +167,9 @@
       const unlocked = !!state.unlocked[ach.id];
       const card = document.createElement("div");
       card.className = "ach-card" + (unlocked ? " ach-unlocked" : " ach-locked");
-      card.title = ach.desc + (unlocked ? "（已解锁 " + new Date(state.unlocked[ach.id]).toLocaleDateString() + "）" : "（未解锁）");
+      const ts = state.unlocked[ach.id];
+      card.title = ach.desc + "（奖励 " + (ach.points || 0) + " 分）" +
+        (unlocked ? "（已解锁" + (ts > 946684800000 ? " " + new Date(ts).toLocaleDateString() : "") + "）" : "（未解锁）");
       card.style.cssText = "width:112px;padding:10px 6px;border-radius:14px;text-align:center;" +
         (unlocked
           ? "background:#fdf6e3;color:#3a3325;border:2px solid #f2b93c;"
@@ -134,7 +181,7 @@
       name.textContent = ach.name;
       name.style.cssText = "font-size:13px;font-weight:700;margin-top:2px;";
       const desc = document.createElement("div");
-      desc.textContent = ach.desc;
+      desc.textContent = ach.desc + " · +" + (ach.points || 0) + " 分";
       desc.style.cssText = "font-size:12px;line-height:1.55;margin-top:2px;";
       card.appendChild(icon); card.appendChild(name); card.appendChild(desc);
       grid.appendChild(card);

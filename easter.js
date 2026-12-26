@@ -15,6 +15,9 @@
  *        addStamina: (n) => { stamina = Math.min(maxStamina(), stamina + n); },
  *      });
  *    hooks 全部可选，不传也能跑（只是没提示音/没奖励）。
+ *    发奖门控：彩蛋金币/耐力只在 running && !paused 时发。内部靠 onStart/onGameOver
+ *    + update 心跳推断；集成方也可传 isRunning: () => running && !paused 精确门控，
+ *    或在 togglePause 里转发 eggs.onPause(paused)。arisu 每局限 1 次、月亮金币每局上限 12。
  *
  * 3) start() 里 reset() 之后加：        eggs.onStart();
  * 4) jump() 里 player.jumps++ 之后加：  eggs.onJump(player.jumps);
@@ -35,25 +38,63 @@
   var KONAMI = ["up", "up", "down", "down", "left", "right", "left", "right", "b", "a"];
   var ARISU = ["a", "r", "i", "s", "u"];
   var TOTAL_EGGS = 7;
+  // 正式彩蛋 id 白名单：存档里混进的垃圾键不计数、不保留
+  var EGG_IDS = ["konami", "arisu", "reindeer", "moon", "m1225", "coins100", "christmas-day"];
+  var SEQ_TIMEOUT_MS = 3000;   // 输入序列滑动窗：隔太久的按键不拼成一条序列
+  var FRAME_FRESH_MS = 600;    // 无 isRunning hook 时，靠 update 心跳判断是否在跑（暂停时 update 停摆）
 
+  function clampNum(v, max) {
+    var n = Number(v);
+    if (!isFinite(n)) return 0;
+    return Math.min(max, Math.max(0, Math.floor(n)));
+  }
+  function isPlainObject(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  // 强制归一化：存档形状再离谱（"null"/"5"/{"found":"x"}…）也只回退成合法结构，绝不抛错
+  function normalizeStore(raw) {
+    var store = isPlainObject(raw) ? raw : {};
+    var found = {};
+    if (isPlainObject(store.found)) {
+      EGG_IDS.forEach(function (id) { if (store.found[id]) found[id] = true; });
+    }
+    return { found: found, doubleJumpsTotal: clampNum(store.doubleJumpsTotal, 999999) };
+  }
   function loadStore() {
-    try { return JSON.parse(global.localStorage.getItem(STORE_KEY) || "{}"); }
-    catch (e) { return {}; }
+    try { return normalizeStore(JSON.parse(global.localStorage.getItem(STORE_KEY) || "{}")); }
+    catch (e) { return normalizeStore(null); }
   }
   function saveStore(s) {
-    try { global.localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) {}
+    try { global.localStorage.setItem(STORE_KEY, JSON.stringify(normalizeStore(s))); } catch (e) {}
+  }
+  function foundCount(store) {
+    var n = 0;
+    if (store && isPlainObject(store.found)) {
+      EGG_IDS.forEach(function (id) { if (store.found[id]) n++; });
+    }
+    return n;
   }
 
+  var instance = null; // 单例守卫：重复 init 不重复挂键盘监听、不双份触发
+
   function initEasterEggs(hooks) {
-    hooks = hooks || {};
-    var flash = hooks.flash || function () {};
-    var beep = hooks.beep || function () {};
-    var addCoins = hooks.addCoins || function () {};
-    var addStamina = hooks.addStamina || function () {};
+    if (instance) return instance;
+    hooks = isPlainObject(hooks) ? hooks : {};
+    // hooks 全部包 try：集成方回调抛错也不许拖垮彩蛋/主游戏
+    function safe(fn) {
+      return function () {
+        if (typeof fn !== "function") return undefined;
+        try { return fn.apply(null, arguments); } catch (e) { return undefined; }
+      };
+    }
+    var flash = safe(hooks.flash);
+    var beep = safe(hooks.beep);
+    var addCoins = safe(hooks.addCoins);
+    var addStamina = safe(hooks.addStamina);
+    // 可选 hook：isRunning() 返回 running && !paused。没传就靠 onStart/onGameOver + update 心跳推断
+    var isRunningHook = typeof hooks.isRunning === "function" ? safe(hooks.isRunning) : null;
 
     var store = loadStore();
-    store.found = store.found || {};
-    store.doubleJumpsTotal = store.doubleJumpsTotal || 0;
 
     // ---- 每局状态（onStart 重置）----
     var rainbowT = 0;          // 彩虹光环剩余秒数
@@ -66,12 +107,31 @@
     var coinMarks = {};        // 已触发的金币里程碑
     var moonTaps = 0, moonTapWindowT = 0;
     var seqBuf = [];           // 输入序列缓冲
+    var lastSeqAt = 0;         // 上一个序列按键时刻（超时清空）
     var lastDist = 0;
+    // ---- 发奖门控状态：只有 running && !paused 才发金币/耐力 ----
+    var runActive = false;     // onStart 置 true，onGameOver/onEnd 置 false，update 同步校正
+    var pausedNow = false;     // onPause/onResume 或 update(state.paused) 同步
+    var lastFrameAt = 0;       // 最近一次 update 心跳（暂停时 update 不被调用，心跳自然过期）
+    var arisuUsedRun = false;  // arisu 耐力每局限 1 次
+    var moonCoinsRun = 0;      // 月亮金币每局上限 12
+
+    function canReward() {
+      if (isRunningHook) {
+        var r = isRunningHook();
+        if (typeof r === "boolean") return r;
+      }
+      if (!runActive || pausedNow) return false;
+      // 心跳过期 = 大概率已暂停/切后台（app 只在 running && !paused 时调 update）
+      return Date.now() - lastFrameAt <= FRAME_FRESH_MS;
+    }
 
     function discover(id, label) {
+      // 防御：found 形状任何时候被弄坏都先归一化，绝不在这里抛
+      if (!isPlainObject(store.found)) store = normalizeStore(store);
       if (!store.found[id]) {
         store.found[id] = true; saveStore(store);
-        var n = Object.keys(store.found).length;
+        var n = foundCount(store);
         flash("🥚 发现隐藏彩蛋「" + label + "」！(" + n + "/" + TOTAL_EGGS + ")");
         beep(1047, 0.18, "triangle", 0.08);
         setTimeout(function () { beep(1319, 0.22, "triangle", 0.08); }, 130);
@@ -106,8 +166,15 @@
       });
     }
 
-    // ---- 彩蛋 6：键盘输入 arisu → 爱丽丝回应 ----
+    // ---- 彩蛋 6：键盘输入 arisu → 爱丽丝回应（每局限 1 次，且必须在跑）----
     function triggerArisu() {
+      if (!canReward()) return; // 未开局/暂停时喊了也没用，不给耐力、不占次数
+      if (arisuUsedRun) {
+        flash("🎮 爱丽丝已经回应过啦，这一局先专心跑！");
+        beep(660, 0.15, "sine", 0.05);
+        return;
+      }
+      arisuUsedRun = true;
       addStamina(5);
       if (!discover("arisu", "呼唤爱丽丝")) flash("🎮 爱丽丝听见你喊她啦，耐力 +5");
       beep(880, 0.2, "sine", 0.07);
@@ -115,12 +182,19 @@
 
     function onInput(action) {
       if (!action) return;
+      var now = Date.now();
+      if (now - lastSeqAt > SEQ_TIMEOUT_MS) seqBuf = []; // 隔太久不跨时段/跨局拼凑
+      lastSeqAt = now;
       seqBuf.push(String(action).toLowerCase());
       if (seqBuf.length > 12) seqBuf.shift();
       var tail = function (seq) {
         if (seqBuf.length < seq.length) return false;
         var off = seqBuf.length - seq.length;
-        return seq.every(function (s, i) { return seqBuf[off + i] === s; });
+        return seq.every(function (s, i) {
+          var got = seqBuf[off + i];
+          // KeyS 同时是 Konami 的 down 和 arisu 的 s，两种读法都成立
+          return got === s || (s === "s" && got === "down") || (s === "down" && got === "s");
+        });
       };
       if (tail(KONAMI)) { seqBuf = []; triggerKonami(); }
       else if (tail(ARISU)) { seqBuf = []; triggerArisu(); }
@@ -130,6 +204,7 @@
     // 与 app.js 自己的按键处理互不影响；↑ 会顺带触发跳跃，属预期行为）
     if (typeof global.addEventListener === "function" && global.document) {
       global.addEventListener("keydown", function (e) {
+        if (!e || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         var map = {
           ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
           ArrowLeft: "left", KeyA: "a", ArrowRight: "right", KeyD: "right",
@@ -137,16 +212,19 @@
         };
         // 注意：KeyA 同时是 Konami 的 A 和 arisu 的首字母，按 "a" 喂入两边都成立
         if (map[e.code]) onInput(map[e.code]);
+        else if (/^(Key|Digit|Space|Enter|Arrow)/.test(e.code || "")) seqBuf = []; // 无关按键打断序列
       });
     }
 
-    return {
+    instance = {
       /* 每局开始调用：重置本局彩蛋状态 */
       onStart: function () {
         rainbowT = 0; reindeerT = 0; banner = null; particles = [];
-        doubleJumpsRun = 0; duckHoldT = 0; snowmanShown = false;
+        doubleJumpsRun = 0; duckHoldT = 0; duckingNow = false; snowmanShown = false;
         crossed1225 = false; crossed4219 = false; coinMarks = {};
-        moonTaps = 0; lastDist = 0;
+        moonTaps = 0; moonTapWindowT = 0; moonCoinsRun = 0;
+        arisuUsedRun = false; seqBuf = []; lastDist = 0;
+        runActive = true; pausedNow = false; lastFrameAt = Date.now();
         // 彩蛋 7：圣诞节当天开跑 → 节日横幅（每年只发现一次）
         var now = new Date();
         if (now.getMonth() === 11 && now.getDate() === 25) {
@@ -157,9 +235,10 @@
 
       /* 跳跃时调用，jumps = 本次是第几段跳（1 或 2） */
       onJump: function (jumps) {
-        if (jumps !== 2) return;
+        if (jumps !== 2 || !runActive) return;
         doubleJumpsRun++;
-        store.doubleJumpsTotal++; saveStore(store);
+        store.doubleJumpsTotal = clampNum(store.doubleJumpsTotal, 999999) + 1;
+        // 不再每次二段跳同步写 localStorage；discover/onGameOver 时落盘
         // 彩蛋 3：本局二段跳满 10 次 → 驯鹿陪跑 15 秒
         if (doubleJumpsRun > 0 && doubleJumpsRun % 10 === 0) {
           reindeerT = 15;
@@ -179,14 +258,22 @@
 
       /* 彩蛋 5：点月亮。集成方在 canvas pointerdown 时转发坐标（画布坐标系） */
       onCanvasTap: function (x, y, W) {
+        if (!canReward()) return; // 未开局/暂停点月亮不发金币（也不计数）
         // 月亮在 draw() 里画于 (W-90, 58) 附近
         if (Math.abs(x - (W - 70)) < 55 && y < 95) {
           moonTaps++; moonTapWindowT = 4;
           if (moonTaps >= 5) {
             moonTaps = 0;
-            addCoins(12);
-            burst(W - 70, 55, 42, PARTY);
-            if (!discover("moon", "月亮的礼物")) flash("🌕 月亮掉下 12 枚金币！");
+            var grant = Math.min(12, 12 - moonCoinsRun); // 每局上限 12 枚
+            if (grant > 0) {
+              moonCoinsRun += grant;
+              addCoins(grant);
+              burst(W - 70, 55, 42, PARTY);
+              if (!discover("moon", "月亮的礼物")) flash("🌕 月亮掉下 " + grant + " 枚金币！");
+            } else {
+              flash("🌕 月亮今晚已经送过礼物啦");
+              beep(880, 0.12, "sine", 0.04);
+            }
           } else {
             beep(990 + moonTaps * 60, 0.09, "sine", 0.04);
           }
@@ -195,7 +282,14 @@
 
       /* 每帧调用：dt 秒，state = { dist, coins, running, player } */
       update: function (dt, state) {
-        state = state || {};
+        state = isPlainObject(state) ? state : {};
+        dt = Number(dt);
+        if (!isFinite(dt) || dt < 0) dt = 0;
+        if (dt > 0.1) dt = 0.1;
+        // 同步门控状态：state.running/paused 优先，心跳供 canReward 推断暂停
+        if (typeof state.running === "boolean") runActive = state.running;
+        if (typeof state.paused === "boolean") pausedNow = state.paused;
+        if (runActive && !pausedNow) lastFrameAt = Date.now();
         if (rainbowT > 0) rainbowT -= dt;
         if (reindeerT > 0) reindeerT -= dt;
         if (moonTapWindowT > 0) { moonTapWindowT -= dt; if (moonTapWindowT <= 0) moonTaps = 0; }
@@ -207,7 +301,7 @@
 
         var dist = state.dist || 0;
         // 彩蛋 2：跑到 1225 米（12·25）→ 圣诞横幅 + 25 金币
-        if (state.running && !crossed1225 && lastDist < 1225 && dist >= 1225) {
+        if (state.running && !pausedNow && !crossed1225 && lastDist < 1225 && dist >= 1225) {
           crossed1225 = true;
           addCoins(25);
           showBanner("🎄 12·25 圣诞快乐！🎄", "1225 米纪念奖励：金币 +25", 3.6);
@@ -218,7 +312,7 @@
           });
         }
         // 全程 4219 米 → 烟花（不算独立彩蛋，完赛庆祝）
-        if (state.running && !crossed4219 && lastDist < 4219 && dist >= 4219) {
+        if (state.running && !pausedNow && !crossed4219 && lastDist < 4219 && dist >= 4219) {
           crossed4219 = true;
           showBanner("🥇 全程马拉松完赛！🥇", "4219 米，传说中的冒险者", 4);
           burst(300, 110, 60, PARTY); burst(600, 90, 60, PARTY);
@@ -227,14 +321,14 @@
 
         // 彩蛋 4：金币攒到 100 枚 → 金币雨
         var coins = state.coins || 0;
-        if (state.running && coins >= 100 && !coinMarks[100]) {
+        if (state.running && !pausedNow && coins >= 100 && !coinMarks[100]) {
           coinMarks[100] = true;
           burst(450, 60, 80, ["#ffd94d", "#ffe98a", "#ffffff"]);
           if (!discover("coins100", "百枚金币")) flash("🪙 100 枚金币！金币雨！");
         }
 
         // 彩蛋（附赠）：连续蹲伏 3 秒 → 雪人朋友探头（不计入 7 个正式彩蛋）
-        if (duckingNow && state.running) {
+        if (duckingNow && state.running && !pausedNow) {
           duckHoldT += dt;
           if (duckHoldT >= 3 && !snowmanShown) {
             snowmanShown = true;
@@ -327,15 +421,23 @@
         }
       },
 
+      /* 暂停/恢复时调用（可选，集成方 togglePause 里转发；不调也能靠 update 心跳推断） */
+      onPause: function (v) { pausedNow = v === undefined ? true : !!v; seqBuf = []; },
+      onResume: function () { pausedNow = false; lastFrameAt = Date.now(); },
+
       /* 结算时调用：完赛且发现过任意彩蛋 → 结算小彩蛋提示 */
       onGameOver: function (d) {
-        var n = Object.keys(store.found).length;
+        runActive = false; pausedNow = false; duckingNow = false; seqBuf = [];
+        saveStore(store); // 落盘攒批的 doubleJumpsTotal
+        var n = foundCount(store);
         if (d >= 4219 && n >= TOTAL_EGGS) {
           flash("👑 全彩蛋 + 全程完赛，爱丽丝封你为圣诞马拉松之王！");
         }
       },
+      /* onGameOver 别名：集成方按 onStart/onEnd 成对调用也可以 */
+      onEnd: function (d) { instance.onGameOver(d); },
 
-      discovered: function () { return Object.assign({}, store.found); },
+      discovered: function () { return Object.assign({}, normalizeStore(store).found); },
       resetDiscovered: function () { store.found = {}; saveStore(store); },
       // 供集成方/调试查看的内部状态
       _state: function () {
@@ -345,9 +447,11 @@
           doubleJumpsTotal: store.doubleJumpsTotal,
           banner: banner ? banner.text : null,
           particles: particles.length,
+          canReward: canReward(), arisuUsedRun: arisuUsedRun, moonCoinsRun: moonCoinsRun,
         };
       },
     };
+    return instance;
   }
 
   global.initEasterEggs = initEasterEggs;

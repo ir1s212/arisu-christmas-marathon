@@ -10,7 +10,7 @@ function makeEl(id) {
 }
 const ctxStub = new Proxy({}, {
   get: (t, p) => {
-    if (p === "createLinearGradient") return () => ({ addColorStop() {} });
+    if ((p === "createLinearGradient" || p === "createRadialGradient")) return () => ({ addColorStop() {} });
     if (p === "measureText") return (s) => ({ width: String(s).length * 20 });
     return () => {};
   }, set: () => true });
@@ -43,7 +43,8 @@ for (let run = 0; run < 12; run++) {
 }
 console.log("soak dists:", soakDists.join(","), "finishes:", finishes + "/12");
 let assert = (c, m) => { if (!c) { console.error("FAIL:", m); process.exit(1); } };
-// 飞鸟几何：站立必撞、下蹲必躲
+// 飞鸟几何：站立必撞、下蹲必躲（先 reset 清掉 soak 残留的护盾/无敌帧）
+reset();
 obstacles = [{ x: player.x, emoji: "🦉", flying: true, w: 44, h: 36, y: GROUND - 52 }];
 player.y = GROUND; player.ducking = false; stamina = 100; hits = 0;
 update(0.001); assert(hits === 1, "standing must hit bird");

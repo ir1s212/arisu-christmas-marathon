@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>战绩 · 爱丽丝的圣诞马拉松</title>
 <meta name="theme-color" content="#0a1626">
 <meta name="description" content="爱丽丝的圣诞马拉松本地战绩：最佳距离、里程积分、升级等级与奖牌进度。">
@@ -28,8 +28,21 @@
   ::selection { background: rgba(255, 217, 77, .35); }
   .wrap {
     max-width: 760px; margin: 0 auto; text-align: center;
-    padding: 18px 16px calc(40px + env(safe-area-inset-bottom));
+    /* viewport-fit=cover 后四边避开刘海/Home 条 */
+    padding:
+      calc(18px + env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right))
+      calc(40px + env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
   }
+  .top-back { text-align: left; margin: 0 0 10px; }
+  .top-back a {
+    display: inline-block; padding: 7px 14px; border-radius: 999px;
+    background: rgba(16, 35, 58, .75); border: 1px solid var(--line);
+    color: var(--mint); font-size: 14px; font-weight: 700; text-decoration: none;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  }
+  .top-back a:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
   .garland { display: flex; justify-content: space-between; max-width: 640px; margin: 0 auto 10px; padding: 0 6px; position: relative; }
   .garland::before {
     content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 14px;
@@ -57,16 +70,18 @@
   .best-num small { font-size: .38em; color: var(--muted); font-weight: 600; }
   .best-label { color: var(--muted); margin-top: 4px; }
   .medal-now { margin-top: 12px; font-size: 17px; font-weight: 700; color: var(--mint); }
-  .stats-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+  /* 三格等分不折行（手机上不再 2+1） */
+  .stats-row { display: flex; gap: 10px; flex-wrap: nowrap; max-width: 560px; margin: 18px auto 0; }
   .stat {
+    flex: 1 1 0; min-width: 0;
     background: rgba(16, 35, 58, .75); border: 1px solid var(--line);
-    border-radius: 14px; padding: 10px 20px; min-width: 140px;
+    border-radius: 14px; padding: 10px 8px;
   }
   .stat .v { font-size: 24px; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
   .stat .k { color: var(--muted); font-size: 13px; margin-top: 2px; }
 
   /* 奖牌进度 */
-  .track { position: relative; height: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; margin: 34px 8px 8px; box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
+  .track { position: relative; height: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; margin: 34px 24px 8px; box-shadow: inset 0 2px 5px rgba(0,0,0,.45); }
   .track-fill {
     height: 100%; width: 0; border-radius: 999px;
     background: linear-gradient(90deg, #ff8a5a, var(--gold), var(--mint));
@@ -83,6 +98,8 @@
   .marker.done .dot { filter: none; opacity: 1; border-color: var(--gold); box-shadow: 0 0 12px rgba(255, 217, 77, .6); background: #2a3f1e; }
   .marker .cap { position: absolute; left: 50%; transform: translateX(-50%); top: -30px; white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .marker.done .cap { color: var(--gold); font-weight: 700; }
+  /* 4219m 刻度在最右端，往回拉一点不贴边/不溢出 */
+  .marker:last-child .cap { transform: translateX(-85%); }
   .next-hint { color: var(--muted); margin: 14px 0 2px; line-height: 1.7; }
   .next-hint strong { color: var(--gold); }
 
@@ -97,16 +114,17 @@
   .upgrade-card .name { font-size: 17px; font-weight: 800; }
   .upgrade-card .lv { color: var(--gold); font-variant-numeric: tabular-nums; }
   .pips { margin: 10px 0; letter-spacing: 3px; font-size: 13px; color: var(--mint); word-break: break-all; }
-  .pips .off { color: var(--line); }
+  .pips .off { color: #5b7ea3; }
   .upgrade-card .effect { color: var(--muted); font-size: 14px; line-height: 1.7; }
   .upgrade-card .effect strong { color: var(--ink); }
   .upgrade-card .cost { margin-top: 8px; font-size: 13px; color: var(--faint); }
   .upgrade-card.affordable .cost { color: var(--mint); font-weight: 700; }
 
   .empty { color: var(--muted); line-height: 1.9; font-size: 16px; padding: 8px 0 4px; }
-  .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+  .actions { display: flex; gap: 12px; flex-wrap: nowrap; max-width: 640px; margin: 22px auto 0; }
   .btn {
-    display: inline-block; padding: 14px 28px; font-size: 17px; font-weight: 700;
+    flex: 1 1 0; min-width: 0; white-space: nowrap; text-align: center;
+    display: inline-block; padding: 14px 12px; font-size: 17px; font-weight: 700;
     border: none; border-radius: 14px; cursor: pointer; text-decoration: none;
     background: linear-gradient(180deg, #c2f2c9, var(--mint)); color: #12331a;
     box-shadow: 0 4px 0 #5da868, 0 10px 20px rgba(0,0,0,.35);
@@ -121,9 +139,19 @@
   .btn.gold:active { box-shadow: 0 1px 0 #c79a2e, 0 4px 10px rgba(0,0,0,.35); }
   footer { margin-top: 26px; color: var(--faint); font-size: 13px; line-height: 1.7; }
   @media (max-width: 560px) {
-    .wrap { padding: 12px 10px calc(32px + env(safe-area-inset-bottom)); }
+    .wrap {
+      padding:
+        calc(12px + env(safe-area-inset-top))
+        max(10px, env(safe-area-inset-right))
+        calc(32px + env(safe-area-inset-bottom))
+        max(10px, env(safe-area-inset-left));
+    }
     .garland i { width: 9px; height: 9px; }
-    .stat { min-width: 120px; padding: 10px 14px; }
+    .card { padding: 20px 14px; }
+    .stat { padding: 10px 4px; }
+    .stat .v { font-size: 22px; }
+    .stat .k { font-size: 12px; white-space: nowrap; }
+    .btn { font-size: 15px; padding: 13px 6px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .garland i { animation: none; }
@@ -133,6 +161,7 @@
 </head>
 <body>
 <main class="wrap">
+  <p class="top-back"><a href="./">← 回游戏</a></p>
   <div class="garland" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <h1>🏆 爱丽丝的<span class="accent">圣诞马拉松</span> · 战绩</h1>
   <p class="sub">这是保存在这台设备上的本地战绩，换设备不会同步哦。</p>

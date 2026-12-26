@@ -2,14 +2,15 @@
 /**
  * balance-sim.js — 圣诞马拉松耐力经济蒙特卡洛模拟（只读测试，不改游戏代码）
  *
- * 参数全部照抄 app.js（2026-12-25 版）：
- *   耐力上限 100 + 15*耐力级；起步速度 330 + 18*速度级 px/s，每秒 +4.2
+ * 参数全部照抄 app.js（2026-12-26 Round1 修订版）：
+ *   耐力上限 100 + 15*耐力级（封顶10级）；起步速度 330 + 18*速度级（封顶8级）px/s，
+ *   每秒 +4.2（3000m 后 +2.0），速度封顶 720；幸运封顶 5 级
  *   距离速率 = 当前速度 / 14 (m/s)；⚡爆发 1.55 倍速 3.2s 且撞击免疫
- *   耐力消耗 (1.05 + dist/2600) /s；撞障碍 -18（🛡️挡一次）
- *   里程碑 1000/2000/3000/4219：+22 耐力（不超上限）+10 金币
- *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<35 时饮料保底池
- *         池子 [🥤,🥤,🧲,🛡️,⚡]，🥤 +26 耐力（不超上限），🧲 8s，🛡️ 一次，⚡ 3.2s
- *   障碍：间隔 max(0.62, 1.35 - dist/4200) * U(0.8, 1.35) 秒
+ *   耐力消耗 (1.05 + dist/1800) * (1 - min(0.2, 0.04*速度级)) /s；撞障碍 -18（🛡️挡一次并 +6）
+ *   宝箱 500:+10耐/5币，1000/2000/3000:+15耐/10币，3600:+12耐/5币，4219:+30币
+ *   道具：每 2.6s 判定一次，生成概率 min(0.24, 0.14 + 0.02*幸运级) * 4；耐力<30 时保底池饮料 4/8
+ *         正常池饮料 3/8，🥤 +20 耐力（溢出 2:1 转金币），🧲 8s，🛡️ 一次，⚡ 3.2s，计时道具重复延长 50%
+ *   障碍：间隔 max(0.62, 600/curSpeed, 1.35 - dist/4200) * U(0.85, 1.35) 秒（类型约束/无敌帧/连击未建模）
  *   金币：每 U(2.2, 4.2)s 一串 4~7 枚；积分 = floor(dist/50) + 金币
  *   升级价格 30 + 35*当前等级
  *
@@ -32,7 +33,7 @@ function makeRng(seed) {
   };
 }
 
-const MILESTONES = [1000, 2000, 3000, 4219];
+const CHESTS = [{m:500,st:10,coins:5},{m:1000,st:15,coins:10},{m:2000,st:15,coins:10},{m:3000,st:15,coins:10},{m:3600,st:12,coins:5},{m:4219,st:0,coins:30}];
 
 function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
   const maxStamina = 100 + up.stamina * 15;
@@ -49,16 +50,16 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
     t += dt;
     const curSpeed = speed * (burstT > 0 ? 1.55 : 1);
     dist += (curSpeed * dt) / 14;
-    speed += dt * 4.2;
-    stamina -= dt * (1.05 + dist / 2600);
+    speed = Math.min(720, speed + dt * (dist > 3000 ? 2.0 : 4.2));
+    stamina -= dt * (1.05 + dist / 1800) * (1 - Math.min(0.2, up.speed * 0.04));
     if (magnetT > 0) magnetT -= dt;
     if (burstT > 0) burstT -= dt;
 
-    for (const m of MILESTONES) {
-      if (dist >= m && !hitMs.has(m)) {
-        hitMs.add(m);
-        stamina = Math.min(maxStamina, stamina + 22);
-        coins += 10;
+    for (const c of CHESTS) {
+      if (dist >= c.m && !hitMs.has(c.m)) {
+        hitMs.add(c.m);
+        stamina = Math.min(maxStamina, stamina + c.st);
+        coins += c.coins;
       }
     }
 
@@ -68,21 +69,21 @@ function simulateRun(rng, up, hitProb, itemPickup = 0.75, coinPickup = 0.45) {
       // 障碍从屏幕右侧走到玩家处约需 2s，撞击判定简化为生成时判定，时序误差可忽略
       if (rng() < hitProb) {
         if (burstT > 0) coins += 2;
-        else if (shield) shield = false;
+        else if (shield) { shield = false; stamina = Math.min(maxStamina, stamina + 6); }
         else { stamina -= 18; hits++; }
       }
-      spawnT = Math.max(0.62, 1.35 - dist / 4200) * (0.8 + rng() * 0.55);
+      spawnT = Math.max(0.62, 600 / curSpeed, 1.35 - dist / 4200) * (0.85 + rng() * 0.5);
     }
 
     itemT -= dt;
     if (itemT <= 0) {
       if (rng() < itemSpawnProb && rng() < itemPickup) {
-        const pool = stamina < 35 ? ["drink","drink","drink","drink","drink","magnet","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
+        const pool = stamina < 30 ? ["drink","drink","drink","drink","magnet","shield","burst","skate"] : ["drink","drink","drink","magnet","shield","burst","skate","hat"];
         const kind = pool[Math.floor(rng() * pool.length)];
-        if (kind === "drink") { stamina = Math.min(maxStamina, stamina + 26); drinks++; }
-        else if (kind === "magnet") magnetT = 8;
+        if (kind === "drink") { const gain = Math.min(20, maxStamina - stamina); stamina += gain; coins += Math.floor((20 - gain) / 2); drinks++; }
+        else if (kind === "magnet") magnetT += magnetT > 0 ? 4 : 8;
         else if (kind === "shield") shield = true;
-        else burstT = 3.2;
+        else burstT += burstT > 0 ? 1.6 : 3.2; // skate/hat 仍按 burst 近似（已知漂移，见评审 S14）
       }
       itemT = 2.6;
     }

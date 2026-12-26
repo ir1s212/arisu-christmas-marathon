@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>爱丽丝的圣诞马拉松</title>
 <meta name="theme-color" content="#0a1626">
 <meta name="description" content="圣诞马拉松跑酷：耐力、道具、里程碑宝箱，跑完 4219 米就是全程马拉松！">
@@ -16,44 +16,53 @@
   <h1>🎄 爱丽丝的<span class="title-accent">圣诞马拉松</span> 🏃‍♀️</h1>
   <p class="sub">撞障碍扣耐力，耐力归零就结束。跑满 <strong>4219 米</strong> 就是全程马拉松！</p>
 
-  <div class="hud">
-    <span>距离 <strong id="hud-dist">0</strong> m</span>
-    <span>金币 <strong id="hud-coins">0</strong></span>
-    <span>最佳 <strong id="hud-best">0</strong> m</span>
-  </div>
-  <div class="stamina-row">
-    <span>耐力</span>
-    <div class="stamina-bar" id="stamina-bar" role="progressbar" aria-label="耐力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="stamina-fill"></div></div>
-    <span id="stamina-pct">100%</span>
-    <span id="buffs" title="当前增益"></span>
-  </div>
-
-  <div class="stage-wrap" id="stage-wrap">
-    <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟">你的浏览器不支持 Canvas，换个浏览器再来跑马拉松吧。</canvas>
-    <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
-    <div id="overlay" class="overlay">
-      <h2 id="overlay-title" tabindex="-1">准备好了吗，冒险者？</h2>
-      <p id="overlay-text"><kbd>空格</kbd> / 点按跳跃（可二段跳），<kbd>↓</kbd> / 下滑躲避飞鸟，<kbd>P</kbd> 暂停。<br>🥤回耐力 🧲吸金币 🛡️挡一次撞击 ⚡极速爆发 🛼轮滑碾碎障碍 🎅金币双倍<br>贴着障碍擦身而过有连击奖励，雪球滚得快要提前跳！</p>
-      <button id="start-btn" type="button">开始跑！</button>
-      <button id="share-btn" type="button" hidden>复制成绩，去群里晒</button>
+  <!-- 全屏目标层：HUD + 耐力 + 舞台 + 按钮一起进全屏（app.js 需对 #game-shell 请求全屏） -->
+  <div class="game-shell" id="game-shell">
+    <div class="hud">
+      <span>距离 <strong id="hud-dist">0</strong> m</span>
+      <span>金币 <strong id="hud-coins">0</strong></span>
+      <span>最佳 <strong id="hud-best">0</strong> m</span>
     </div>
-  </div>
+    <div class="stamina-row">
+      <span>耐力</span>
+      <div class="stamina-bar" id="stamina-bar" role="progressbar" aria-label="耐力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div id="stamina-fill"></div></div>
+      <span id="stamina-pct">100%</span>
+      <span id="buffs" title="当前增益"></span>
+    </div>
 
-  <p class="rotate-hint">📱 把手机横过来，或点「⛶ 全屏」，画面会大很多！</p>
+    <div class="stage-wrap" id="stage-wrap">
+      <canvas id="game" width="900" height="360" tabindex="0" role="img" aria-label="圣诞跑酷游戏画面，空格跳跃，下方向键躲避飞鸟">你的浏览器不支持 Canvas，换个浏览器再来跑马拉松吧。</canvas>
+      <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
+      <div id="overlay" class="overlay">
+        <h2 id="overlay-title" tabindex="-1">准备好了吗，冒险者？</h2>
+        <p id="overlay-text"><span class="kbd-line"><kbd>空格</kbd> 跳跃（可二段跳）· <kbd>↓</kbd> 躲飞鸟 · <kbd>P</kbd> 暂停<br></span><span class="touch-line">点按跳跃（可二段跳）· 下滑躲飞鸟<br></span><span class="items-line">🥤回耐力 🧲吸金币 🛡️挡撞击 ⚡极速 🛼碾碎障碍 🎅金币双倍<br></span><span class="tip-line">贴着障碍擦身而过有连击奖励，雪球滚得快要提前跳！</span></p>
+        <div class="overlay-actions">
+          <button id="start-btn" type="button">开始跑！</button>
+          <button id="share-btn" type="button" hidden>复制成绩，去群里晒</button>
+        </div>
+      </div>
+    </div>
 
-  <div class="touch-btns">
-    <button id="duck-btn" type="button">⬇ 躲避</button>
-    <button id="pause-btn" type="button">⏸ 暂停</button>
-    <button id="sound-btn" type="button">🔊 音效开</button>
-    <button id="full-btn" type="button">⛶ 全屏</button>
-    <button id="jump-btn" type="button">⬆ 跳跃</button>
+    <p class="rotate-hint">📱 把手机横过来，画面会大很多；也可以试试 ⛶ 全屏（部分浏览器不支持，横屏一样能玩）</p>
+
+    <div class="controls">
+      <div class="tool-btns">
+        <button id="pause-btn" type="button" aria-label="暂停或继续" title="暂停 / 继续">⏸ 暂停</button>
+        <button id="sound-btn" type="button" aria-label="音效开关" title="音效开关">🔊 音效开</button>
+        <button id="full-btn" type="button" aria-label="全屏" title="全屏">⛶ 全屏</button>
+      </div>
+      <div class="touch-btns">
+        <button id="duck-btn" type="button">⬇ 躲避</button>
+        <button id="jump-btn" type="button">⬆ 跳跃</button>
+      </div>
+    </div>
   </div>
 
   <section class="upgrades">
     <h2>里程积分升级 <span class="points">（现有 <strong id="points">0</strong> 分，跑得越远赚得越多）</span></h2>
     <div class="upgrade-grid">
       <button class="upgrade" id="up-stamina" type="button">💪 耐力 Lv.0<br>上限 +15 · 30 分</button>
-      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>全程更快·跑更远 · 30 分</button>
+      <button class="upgrade" id="up-speed" type="button">👟 速度 Lv.0<br>更快·耐力消耗-4%/级 · 30 分</button>
       <button class="upgrade" id="up-luck" type="button">🍀 幸运 Lv.0<br>道具更常出现 · 30 分</button>
     </div>
     <p class="medals" id="medals"></p>

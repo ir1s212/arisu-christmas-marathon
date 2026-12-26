@@ -10,7 +10,7 @@ function makeEl(id) {
 }
 const ctxStub = new Proxy({}, {
   get: (t, p) => {
-    if (p === "createLinearGradient") return () => ({ addColorStop() {} });
+    if ((p === "createLinearGradient" || p === "createRadialGradient")) return () => ({ addColorStop() {} });
     if (p === "measureText") return (s) => ({ width: String(s).length * 20 });
     return () => {};
   }, set: () => true });
