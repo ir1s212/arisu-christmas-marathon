@@ -797,6 +797,7 @@ function finalizeRun(showOverlay) {
     // （achievements 侧约定）。单局判定成就已在冲线快照判过，这里不重复传 hits 等快照字段。
     achText = appendAchText(achText, settleAchievements({
       dist: Math.max(0, d - 4219), coins: Math.max(0, coins - finishSnapshot.coins),
+      drinks: Math.max(0, drinksRun - (finishSnapshot.drinks || 0)), // R8：无尽段饮料增量进 totalDrinks 累计
       runCoins: coins, // 全程金币只更新 bestCoins（achievements 约定）
       bestCombo, milestones: 0, endlessDist: d, countRun: false, // 全程 bestCombo 只更新 totals（delta 模式不判单局 combo）
     }));

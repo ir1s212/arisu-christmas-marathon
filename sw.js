@@ -169,15 +169,21 @@ function genCacheName(clientId) {
 async function snapshotGeneration(clientId) {
   if (!clientId) return;
   const genName = genCacheName(clientId);
+  // R8：超时竞速不取消拷贝，后台 put 会在 delete 后把残缺 gen 写回来
+  // 成死钉。取消标志：超时后 copyOnce 每步检查并中止，中止方自删 gen。
+  let cancelled = false;
   const copyOnce = async () => {
     const epochAtStart = cacheWriteEpoch;
     const source = await caches.open(CACHE_NAME);
     const gen = await caches.open(genName);
     const requests = await source.keys();
     for (const req of requests) {
+      if (cancelled) { await caches.delete(genName).catch(() => {}); return false; }
       const res = await source.match(req.url);
+      if (cancelled) { await caches.delete(genName).catch(() => {}); return false; }
       if (res) await gen.put(req.url, res);
     }
+    if (cancelled) { await caches.delete(genName).catch(() => {}); return false; }
     return cacheWriteEpoch === epochAtStart;
   };
   try {
@@ -190,6 +196,7 @@ async function snapshotGeneration(clientId) {
       CACHE_TIMEOUT_MS
     );
     if (!done) {
+      cancelled = true; // 先置取消，后台拷贝下一步自删；这里再删一次兜底
       await withTimeout(caches.delete(genName).catch(() => {}), CACHE_TIMEOUT_MS);
       return;
     }
@@ -200,6 +207,7 @@ async function snapshotGeneration(clientId) {
       await caches.delete(old).catch(() => {});
     }
   } catch (e) {
+    cancelled = true;
     try { await caches.delete(genName); } catch (e2) { /* 无钉退回主缓存 */ }
   }
 }
